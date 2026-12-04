@@ -1,0 +1,214 @@
+{
+  "version": "1.4.0",
+  "started": "2026-12-03T03:55:49.3654861+00:00",
+  "finished": "2026-12-03T03:56:30.8359722+00:00",
+  "passed": 41,
+  "failed": 0,
+  "results": [
+    {
+      "Name": "platform",
+      "Passed": true,
+      "Detail": "Fallback (Unix), Unix 6.18.44.1157, .NET 8.0.34"
+    },
+    {
+      "Name": "dock bar Bottom",
+      "Passed": true,
+      "Detail": "rect 0, 870, 1600, 30, app bar registered: False"
+    },
+    {
+      "Name": "dock bar Top",
+      "Passed": true,
+      "Detail": "rect 0, 0, 1600, 30, app bar registered: False"
+    },
+    {
+      "Name": "dock bar Left",
+      "Passed": true,
+      "Detail": "rect 0, 0, 30, 900, app bar registered: False"
+    },
+    {
+      "Name": "dock bar Right",
+      "Passed": true,
+      "Detail": "rect 1570, 0, 30, 900, app bar registered: False"
+    },
+    {
+      "Name": "seed sample data",
+      "Passed": true,
+      "Detail": "clipboard, launcher, reminder, world clock, command"
+    },
+    {
+      "Name": "copy deck collect",
+      "Passed": true,
+      "Detail": "5 items (text, link, file, image, duplicate), order persisted, combine-as-text 4 lines \u002B 1 image skipped"
+    },
+    {
+      "Name": "copy deck second deck",
+      "Passed": true,
+      "Detail": "2 decks, Research has 1 item"
+    },
+    {
+      "Name": "panel selection",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel clipboard",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel deck",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel launcher",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel media",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel meeting",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel perf",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel reminder",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel pomodoro",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel units",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel url",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel image",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel files",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel finder",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel devtools",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel text",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel color",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel browser",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel commands",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel meetings",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel calendar",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "copy deck panel (Light)",
+      "Passed": true,
+      "Detail": "5 numbered item cards rendered"
+    },
+    {
+      "Name": "copy deck panel (Dark)",
+      "Passed": true,
+      "Detail": "5 numbered item cards rendered"
+    },
+    {
+      "Name": "copy deck bar chip",
+      "Passed": true,
+      "Detail": "chip shown collecting and off"
+    },
+    {
+      "Name": "copy deck paste without a target",
+      "Passed": true,
+      "Detail": "stopped with a clear message, no items lost"
+    },
+    {
+      "Name": "copy deck copy all as text",
+      "Passed": true,
+      "Detail": "Copied 4 items as one text, one per line. Press Ctrl\u002BV anywhere. 1 image was left out."
+    },
+    {
+      "Name": "all tools grid",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "performance sample",
+      "Passed": true,
+      "Detail": "CPU 5.9%, RAM 22% of 15.7 GB, GPU n/a"
+    },
+    {
+      "Name": "media session query",
+      "Passed": true,
+      "Detail": "no media playing (ok)"
+    },
+    {
+      "Name": "pixel under cursor",
+      "Passed": true,
+      "Detail": "not supported on this platform"
+    },
+    {
+      "Name": "reminder alert (popup)",
+      "Passed": true,
+      "Detail": "shown and closed"
+    },
+    {
+      "Name": "settings window",
+      "Passed": true,
+      "Detail": "shown, 13 pages rendered"
+    },
+    {
+      "Name": "toast",
+      "Passed": true,
+      "Detail": "Self-test toast"
+    }
+  ]
+}

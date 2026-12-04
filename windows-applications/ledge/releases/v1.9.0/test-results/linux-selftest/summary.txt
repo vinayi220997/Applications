@@ -1,0 +1,80 @@
+Ledge 1.9.0 self-test: 79/79 passed
+PASS  platform  Fallback (Unix), Unix 6.18.44.1157, .NET 8.0.34
+PASS  dock bar Bottom  rect 0, 870, 1600, 30, app bar registered: False
+PASS  dock bar Top  rect 0, 0, 1600, 30, app bar registered: False
+PASS  dock bar Left  rect 0, 0, 30, 900, app bar registered: False
+PASS  dock bar Right  rect 1570, 0, 30, 900, app bar registered: False
+PASS  seed sample data  clipboard, launcher, reminder, world clock, command
+PASS  copy deck collect  5 items (text, link, file, image, duplicate), order persisted, combine-as-text 4 lines + 1 image skipped
+PASS  copy deck second deck  2 decks, Research has 1 item
+PASS  panel selection  opened and rendered
+PASS  panel clipboard  opened and rendered
+PASS  panel deck  opened and rendered
+PASS  panel launcher  opened and rendered
+PASS  panel media  opened and rendered
+PASS  panel meeting  opened and rendered
+PASS  panel perf  opened and rendered
+PASS  panel reminder  opened and rendered
+PASS  panel pomodoro  opened and rendered
+PASS  panel units  opened and rendered
+PASS  panel url  opened and rendered
+PASS  panel image  opened and rendered
+PASS  panel files  opened and rendered
+PASS  panel finder  opened and rendered
+PASS  panel devtools  opened and rendered
+PASS  panel text  opened and rendered
+PASS  panel color  opened and rendered
+PASS  panel browser  opened and rendered
+PASS  panel commands  opened and rendered
+PASS  panel meetings  opened and rendered
+PASS  panel calendar  opened and rendered
+PASS  copy deck panel (Light)  5 numbered item cards rendered
+PASS  copy deck panel (Dark)  5 numbered item cards rendered
+PASS  copy deck bar chip  chip shown collecting and off
+PASS  copy deck paste without a target  stopped with a clear message, no items lost
+PASS  copy deck copy all as text  Copied 4 items as one text, one per line. Press Ctrl+V anywhere. 1 image was left out.
+PASS  all tools grid  opened and rendered
+PASS  smart bar: used tools come to the front  in front: meetings, commands, browser, color, text
+PASS  smart bar: idle tools go back, using again brings them back  went back after 2 s, came back on use
+PASS  smart bar: keep on bar toggle  pinned and unpinned
+PASS  clipboard panel redesign (Light)  5 cards
+PASS  clipboard panel redesign (Dark)  5 cards
+PASS  bar with animations off  rebuilt both ways
+PASS  classic bar (smart bar off)  every enabled tool shown, then back to smart
+PASS  manage tools: disable then enable again  turned off and on again from Settings and from the right-click menu; it comes back on the bar and is saved
+PASS  island: switch to floating  island 1071×38 centred, no space reserved, docked settings kept
+PASS  island: drag stays on screen  clamped at both corners; free drop kept and saved
+PASS  island: snap to edge and corner  left edge (x kept), bottom-right corner (animated)
+PASS  island: vertical orientation keeps its place  38×526, centre kept, popups open
+PASS  island 1: expanded + normal visibility  full opacity; Hide button present and clickable
+PASS  island 2: expanded + Hide (stays interactive; 3 s hover reveal, 3 s fade)  faint at 12%, same rect, hit-testing reaches the buttons; revealed after 3 s hover, faded 3 s after leaving
+PASS  island 5: expanded + Hide, then Unhide  Unhide works straight from the faint island; full opacity; saved
+PASS  island 3: minimized + normal visibility (Maximize on hover, no auto-expand)  shrinks smoothly into a 52×52 square at the island's own centre and grows back the same way; grid icon; Maximize appears at once on hover and hides on leave; 3.5 s hover did not expand; click restored the island in place
+PASS  island 7: dragging while minimized  square moved to 510, 40; Maximize grew the island from there (kept on screen), Minimize shrank it back; place saved
+PASS  island 4: minimized + Hide (3 s reveal, then Maximize)  faint square; after 3 s hover full opacity then Maximize; leaving hid Maximize and faded it after 3 s
+PASS  island 6: minimized + Hide, then restore  first click showed the square and Maximize, second restored; Hide stayed on and the island went faint 3 s after leaving
+PASS  island 8: dragging while transparent  moved while faint; still faint, same size, not minimized
+PASS  island 9: orientation switch keeps Hide and Minimize  hidden vertical island; minimized square kept through a switch back to horizontal
+PASS  island 10: Hide and Minimize restored after restart  minimized + hidden saved and restored; back to expanded + visible
+PASS  island: state survives restart  floating, vertical, corner, place (0.46, 0.29) and square place restored
+PASS  island: settings page while floating  floating section shown; reserve space and centre tools greyed out with an explanation
+PASS  island: back to docked bar  docked again with the original edge and reserve-space setting
+PASS  image tool: add several pictures at once, with thumbnails  4 pictures (JPEG, PNG with transparency, WEBP, BMP) added in one go with thumbnails; a non-picture was skipped
+PASS  image tool: paste a copied picture, and from Clipboard history  pasted twice from the clipboard (each shows as a thumbnail, saved under Pictures › Ledge); 0 picture(s) offered from Clipboard history; remove works
+PASS  image tool: compress every picture (real size drop)  photo.jpg 261.1 KB→69.2 KB; logo.png 215.6 KB→68.7 KB; pic.webp 114.8 KB→15.6 KB; scan.bmp 468.8 KB→43.4 KB; pasted-20261203-220959.png 753 B→102 B
+PASS  image tool: resize and convert every picture  50% resize gave exact sizes for all; converted all to JPEG at the same size
+PASS  image tool: PDF from one and from all pictures  5-page PDF (1.7 MB); a single-picture A4 PDF works too
+PASS  image tool: Copy puts the processed picture on the clipboard  result copied as a picture 1200×800; feedback: "Result copied. Paste it anywhere with Ctrl+V."
+PASS  image tool: preview window shows sizes, settings and expected output  original size and dimensions, current settings, expected output (1200 × 800 px, JPEG, 22.4 KB (91% smaller)) and final result shown
+PASS  image tool: editing canvas (crop, rotate, flip, free transform, resize, adjust, undo, save, copy)  turned, flipped, cropped to half (crop box drawn), adjusted, undo/redo, resized to 200 px wide; saved photo_edited.jpg at 200×300; copied
+PASS  maximum view: popup has a Maximum button that opens the side panel  Maximum in the Clipboard pop-up opened the side panel on the Clipboard History tab
+PASS  maximum view: right side, bottom-anchored, width change  rests on the bottom of the work area at the right; width 480 → 700 px; moved to the left and back; saved
+PASS  maximum view: Copy Deck tab works inside the panel  Copy Deck tab shows its full controls (26 buttons and switches)
+PASS  maximum view: + opens tools in tabs; switch, move, close  Image tools and Units tabs added; re-adding switches instead of duplicating; moved, closed; fixed tabs can't close; tabs saved and restored
+PASS  settings Home: every tool with use, shortcuts and open buttons  21 tool cards with status, use count and shortcuts; quick-open buttons; full shortcut list
+PASS  performance sample  CPU 0.3%, RAM 15% of 15.7 GB, GPU n/a
+PASS  media session query  no media playing (ok)
+PASS  pixel under cursor  not supported on this platform
+PASS  reminder alert (popup)  shown and closed
+PASS  settings window  shown, 14 pages rendered
+PASS  toast  Self-test toast

@@ -1,0 +1,135 @@
+using System.Diagnostics;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Platform;
+using Avalonia.Threading;
+using Ledge.Core;
+
+namespace Ledge.App.Platform;
+
+/// <summary>
+/// Non-Windows stand-in so the UI can run (used for automated UI smoke tests on Linux).
+/// Docking, hotkeys, media and pixel reading are no-ops here; clipboard is text-only.
+/// </summary>
+public sealed class FallbackPlatform : IPlatform
+{
+    public string Name => "Fallback (" + Environment.OSVersion.Platform + ")";
+    public Func<TopLevel?> TopLevelProvider { get; set; } = () => null;
+    readonly CpuUsageCalculator _cpu = new();
+    string? _lastText;
+    DispatcherTimer? _poll;
+
+    public PixelRect DockBar(Window bar, LedgeSettings s, Screen screen)
+    {
+        var t = (int)Math.Round(s.Thickness * screen.Scaling);
+        var wa = screen.WorkingArea;
+        var rect = s.Edge switch
+        {
+            DockEdge.Top => new PixelRect(wa.X, wa.Y, wa.Width, t),
+            DockEdge.Left => new PixelRect(wa.X, wa.Y, t, wa.Height),
+            DockEdge.Right => new PixelRect(wa.Right - t, wa.Y, t, wa.Height),
+            _ => new PixelRect(wa.X, wa.Bottom - t, wa.Width, t),
+        };
+        bar.Position = rect.Position;
+        return rect;
+    }
+
+    public void UndockBar(Window bar) { }
+    public bool IsBarRegistered => false;
+    public void HideFromTaskSwitcher(Window w) { }
+    public void ExcludeFromCapture(TopLevel w, bool exclude) { }
+    public bool RegisterHotkey(int id, string hotkey, Action callback) => false;
+    public void UnregisterHotkey(int id) { }
+
+    public event Action<ClipItem, byte[]?>? Copied;
+
+    public void StartClipboardWatch()
+    {
+        _poll = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, async (_, _) =>
+        {
+            try
+            {
+                var text = await GetClipboardTextAsync();
+                if (!string.IsNullOrEmpty(text) && text != _lastText) { _lastText = text; Copied?.Invoke(ClipClassifier.FromText(text), null); }
+            }
+            catch { }
+        });
+        _poll.Start();
+    }
+
+    public async Task SetClipboardAsync(ClipItem item, string imageDir)
+    {
+        var text = item.Kind == ClipKind.Files ? string.Join("\n", item.Files ?? new()) : item.Text ?? "";
+        _lastText = text;
+        await SetClipboardTextAsync(text);
+    }
+
+    public Task PasteAsync(ClipItem item, string imageDir) => SetClipboardAsync(item, imageDir);
+
+    public async Task<string?> GetClipboardTextAsync()
+    {
+        var cb = TopLevelProvider()?.Clipboard;
+        return cb == null ? null : await cb.GetTextAsync();
+    }
+
+    public async Task SetClipboardTextAsync(string text)
+    {
+        var cb = TopLevelProvider()?.Clipboard;
+        if (cb != null) await cb.SetTextAsync(text);
+    }
+
+    public Task SetClipboardImageAsync(byte[] png) { LastClipboardImage = png; return Task.CompletedTask; }
+    /// <summary>Self-test hook: the "clipboard" picture on systems without a real clipboard bridge.</summary>
+    public static byte[]? LastClipboardImage { get; set; }
+    public Task<byte[]?> GetClipboardImageAsync() => Task.FromResult(LastClipboardImage);
+    public Task<IReadOnlyList<string>> GetClipboardFilesAsync() => Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>());
+
+    public string? LastForegroundProcess => null;
+    public void SendKeysToLastApp(KeyChord chord) { }
+    public bool FocusPasteTarget() => false;
+    public bool PasteTargetInFront() => false;
+    public void SendChordNow(KeyChord chord) { }
+    public Task<bool> WaitForModifiersReleasedAsync(int timeoutMs) => Task.FromResult(true);
+    public void PollForeground() { }
+
+    public Task<MediaInfo?> GetMediaAsync() => Task.FromResult<MediaInfo?>(null);
+    public Task MediaAsync(MediaAction action) => Task.CompletedTask;
+
+    public PerfSample SamplePerf()
+    {
+        double? cpu = null;
+        ulong total = 0, avail = 0;
+        try
+        {
+            var parts = File.ReadLines("/proc/stat").First().Split(' ', StringSplitOptions.RemoveEmptyEntries).Skip(1).Select(ulong.Parse).ToArray();
+            ulong idle = parts[3] + parts[4], user = parts[0] + parts[1], all = 0;
+            foreach (var p in parts) all += p;
+            cpu = _cpu.Next(idle, all - user, user); // "kernel" includes idle, as on Windows
+            foreach (var line in File.ReadLines("/proc/meminfo"))
+            {
+                if (line.StartsWith("MemTotal:")) total = ulong.Parse(line.Split(' ', StringSplitOptions.RemoveEmptyEntries)[1]) * 1024;
+                if (line.StartsWith("MemAvailable:")) avail = ulong.Parse(line.Split(' ', StringSplitOptions.RemoveEmptyEntries)[1]) * 1024;
+            }
+        }
+        catch { }
+        var used = total - avail;
+        return new PerfSample(cpu, total == 0 ? 0 : used * 100.0 / total, used, total, null);
+    }
+
+    public Rgba? PixelAtCursor() => null;
+    public PixelPoint CursorPosition() => default;
+    public void SetAutoStart(bool enabled) { }
+    public bool GetAutoStart() => false;
+    public IReadOnlyList<InstalledBrowser> InstalledBrowsers() => Array.Empty<InstalledBrowser>();
+
+    public void Open(string target, string arguments = "", bool asAdmin = false)
+    {
+        try { Process.Start(new ProcessStartInfo("xdg-open", target) { UseShellExecute = false }); } catch { }
+    }
+
+    public void OpenWith(string exe, string argument) { try { Process.Start(exe, argument); } catch { } }
+    public void ShowInFolder(string path) => Open(Path.GetDirectoryName(path) ?? path);
+    public byte[]? FileIconPng(string path) => null;
+    public string Protect(string secret) => secret;
+    public string Unprotect(string data) => data;
+}

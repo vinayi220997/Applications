@@ -1,0 +1,3 @@
+
+Passed!  - Failed:     0, Passed:  1089, Skipped:     0, Total:  1089, Duration: 5 s - Ledge.Tests.dll (net8.0)
+VSTEST_ARTIFACTS_DIRECTORY environment variable was not found, falling back to a user-private temporary directory. This is most likely caused by an outdated Microsoft.NET.Test.Sdk package reference in the test project.

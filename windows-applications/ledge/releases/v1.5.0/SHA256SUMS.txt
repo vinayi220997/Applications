@@ -1,0 +1,2 @@
+ef565877da86a3fbf4106a8acec3816c197c7cbe4e86441412dc1aba05acd3c6  Ledge-Setup-1.5.0.exe
+642a4fdab903d85d62f427c4d6c6d1ec3fb0dac972cdbfb86a985659cec7feb7  Ledge-1.5.0-portable.exe

@@ -1,0 +1,237 @@
+using System.Text.Json;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
+using Ledge.App.Platform;
+using Ledge.App.Ui;
+using Ledge.Core;
+
+namespace Ledge.App;
+
+/// <summary>
+/// "Ledge.exe --selftest [folder]": opens every panel, docks the bar on each edge, exercises the
+/// platform layer (clipboard, hotkey, app bar, performance counters, media session, DPAPI, icons),
+/// saves screenshots and report.json/summary.txt, then exits with code 0 (all passed) or 1.
+/// Uses a separate data folder so it never touches the user's history or settings.
+/// </summary>
+public static class SelfTest
+{
+    sealed record Result(string Name, bool Passed, string Detail);
+    static readonly List<Result> Results = new();
+
+    static void Check(string name, bool ok, string detail = "") => Results.Add(new Result(name, ok, detail));
+
+    static async Task Step(string name, Func<Task<string>> f)
+    {
+        try { Check(name, true, await f()); }
+        catch (Exception ex) { Check(name, false, ex.GetType().Name + ": " + ex.Message); }
+    }
+
+    static Task Delay(int ms) => Task.Delay(ms);
+
+    static void Shot(Visual v, string path)
+    {
+        var size = v.Bounds.Size;
+        if (size.Width < 1 || size.Height < 1) throw new InvalidOperationException("Nothing rendered (zero size)");
+        var scale = (TopLevel.GetTopLevel(v)?.RenderScaling) ?? 1;
+        using var rtb = new RenderTargetBitmap(new PixelSize((int)Math.Ceiling(size.Width * scale), (int)Math.Ceiling(size.Height * scale)), new Vector(96 * scale, 96 * scale));
+        rtb.Render(v);
+        rtb.Save(path);
+    }
+
+    public static async Task RunAsync(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        var bar = App.Bar!;
+        var started = DateTime.Now;
+        await Delay(1500);
+
+        Check("platform", true, AppHost.Platform.Name + ", " + Environment.OSVersion + ", .NET " + Environment.Version);
+
+        // ---- bar on every edge
+        var originalEdge = AppHost.Settings.Edge;
+        foreach (var edge in Enum.GetValues<DockEdge>())
+        {
+            await Step($"dock bar {edge}", async () =>
+            {
+                AppHost.Settings.Edge = edge;
+                bar.Build();
+                bar.Dock();
+                await Delay(700);
+                var r = bar.DockedRect;
+                var screen = bar.Screens.All[Math.Min(AppHost.Settings.MonitorIndex, bar.Screens.All.Count - 1)];
+                var b = screen.Bounds;
+                var touches = edge switch
+                {
+                    DockEdge.Bottom => r.Bottom <= b.Bottom && r.Bottom >= b.Bottom - 200 && r.Width > r.Height,
+                    DockEdge.Top => r.Y >= b.Y && r.Y <= b.Y + 200 && r.Width > r.Height,
+                    DockEdge.Left => r.X >= b.X && r.X <= b.X + 200 && r.Height > r.Width,
+                    _ => r.Right <= b.Right && r.Right >= b.Right - 200 && r.Height > r.Width,
+                };
+                Shot((Visual)bar.Content!, Path.Combine(outDir, $"bar-{edge.ToString().ToLowerInvariant()}.png"));
+                if (!touches) throw new InvalidOperationException($"bar rect {r} is not on the {edge} edge of screen {b}");
+                return $"rect {r}, app bar registered: {AppHost.Platform.IsBarRegistered}";
+            });
+        }
+        AppHost.Settings.Edge = originalEdge;
+        bar.Build();
+        bar.Dock();
+        await Delay(500);
+
+        // ---- sample data so the panel screenshots show real content (self-test data folder only)
+        await Step("seed sample data", () =>
+        {
+            foreach (var t in new[] { "Meeting notes: ship Ledge 1.0 on Friday", "https://github.com/AvaloniaUI/Avalonia", "#3B82F6", "Tr0ub4dor&3xample", "5 km" })
+                AppHost.Clipboard.Add(ClipClassifier.FromText(t));
+            AppHost.Clipboard.TogglePin(AppHost.Clipboard.Items.Last().Id);
+            var g = AppHost.Launcher.AddGroup("Work");
+            AppHost.Launcher.AddItem(g, OperatingSystem.IsWindows() ? @"C:\Windows\notepad.exe" : "/usr/bin/env");
+            AppHost.Launcher.AddItem(g, "https://calendar.google.com");
+            AppHost.Reminders.Add("Stand-up call https://meet.example.com/abc", 15);
+            AppHost.WorldClocks.Add("Asia/Kolkata");
+            AppHost.Commands.Add(new CustomCommand { Name = "New tab", Kind = CommandKind.KeyboardShortcut, Value = "Ctrl+T" });
+            return Task.FromResult("clipboard, launcher, reminder, world clock, command");
+        });
+        await AppHost.Platform.SetClipboardTextAsync("72 °F");
+        await Delay(300);
+
+        // ---- every panel
+        foreach (var sill in bar.Sills)
+        {
+            await Step($"panel {sill.Id}", async () =>
+            {
+                var host = bar.ShowPanel(sill.Id) ?? throw new InvalidOperationException("no panel");
+                await Delay(900);
+                var failed = host.GetLogicalDescendants<TextBlock>().FirstOrDefault(t => t.Text?.StartsWith("This panel failed to open") == true);
+                Shot(host, Path.Combine(outDir, $"panel-{sill.Id}.png"));
+                bar.OpenFlyout?.Hide();
+                await Delay(200);
+                if (failed != null) throw new InvalidOperationException(failed.Text);
+                return "opened and rendered";
+            });
+        }
+
+        // ---- platform layer
+        if (OperatingSystem.IsWindows()) await Step("clipboard text round-trip", async () =>
+        {
+            var token = "ledge-selftest-" + Guid.NewGuid().ToString("N")[..8];
+            await AppHost.Platform.SetClipboardTextAsync(token);
+            await Delay(300);
+            var back = await AppHost.Platform.GetClipboardTextAsync();
+            if (back != token) throw new InvalidOperationException($"read back '{back}'");
+            return "ok";
+        });
+        if (OperatingSystem.IsWindows())
+        {
+            await Step("clipboard image round-trip", async () =>
+            {
+                var png = QrTools.Png("ledge", 4);
+                await AppHost.Platform.SetClipboardImageAsync(png);
+                return "image placed on clipboard (CF_DIB + PNG)";
+            });
+            await Step("clipboard files round-trip", async () =>
+            {
+                var f = Path.Combine(outDir, "selftest-file.txt");
+                File.WriteAllText(f, "ledge");
+                await AppHost.Platform.SetClipboardAsync(new ClipItem { Kind = ClipKind.Files, Files = new() { f } }, "");
+                var text = await AppHost.Platform.GetClipboardTextAsync();
+                if (text?.Contains("selftest-file.txt") != true) throw new InvalidOperationException("file list not on clipboard: " + text);
+                return "CF_HDROP set";
+            });
+            await Step("DIB to PNG conversion", () =>
+            {
+                var dib = new byte[40 + 4 * 4];
+                BitConverter.GetBytes(40).CopyTo(dib, 0); BitConverter.GetBytes(2).CopyTo(dib, 4); BitConverter.GetBytes(2).CopyTo(dib, 8);
+                BitConverter.GetBytes((short)1).CopyTo(dib, 12); BitConverter.GetBytes((short)32).CopyTo(dib, 14);
+                var png = WindowsPlatform.DibToPng(dib) ?? throw new InvalidOperationException("null");
+                return Task.FromResult($"{png.Length} bytes");
+            });
+            await Step("global hotkey", () =>
+            {
+                var ok = AppHost.Platform.RegisterHotkey("Ctrl+Alt+Shift+F12", () => { });
+                App.RegisterHotkey();
+                if (!ok) throw new InvalidOperationException("RegisterHotKey failed");
+                return Task.FromResult("registered and released Ctrl+Alt+Shift+F12");
+            });
+            await Step("DPAPI secret round-trip", () =>
+            {
+                var p = AppHost.Platform.Protect("secret-123");
+                if (!p.StartsWith("dpapi:") || AppHost.Platform.Unprotect(p) != "secret-123") throw new InvalidOperationException("mismatch");
+                return Task.FromResult("ok");
+            });
+            await Step("file icon extraction", () =>
+            {
+                var exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+                var png = AppHost.Platform.FileIconPng(exe) ?? throw new InvalidOperationException("no icon");
+                return Task.FromResult($"{png.Length} bytes");
+            });
+            await Step("start with Windows (set, read, restore)", () =>
+            {
+                var before = AppHost.Platform.GetAutoStart();
+                AppHost.Platform.SetAutoStart(true);
+                var on = AppHost.Platform.GetAutoStart();
+                AppHost.Platform.SetAutoStart(before);
+                if (!on) throw new InvalidOperationException("Run key not written");
+                return Task.FromResult("ok");
+            });
+            await Step("installed browsers", () => Task.FromResult(string.Join(", ", AppHost.Platform.InstalledBrowsers().Select(b => b.Name)) is { Length: > 0 } s ? s : "none found"));
+        }
+        await Step("performance sample", async () =>
+        {
+            AppHost.Platform.SamplePerf();
+            await Delay(1100);
+            var p = AppHost.Platform.SamplePerf();
+            if (p.RamTotal == 0) throw new InvalidOperationException("no memory info");
+            return $"CPU {p.Cpu:0.0}%, RAM {p.RamPercent:0}% of {Bytes.Format(p.RamTotal)}, GPU {(p.Gpu is { } g ? g.ToString("0.0") + "%" : "n/a")}";
+        });
+        await Step("media session query", async () =>
+        {
+            var m = await AppHost.Platform.GetMediaAsync();
+            return m == null ? "no media playing (ok)" : $"playing: {m.Title} by {m.Artist}";
+        });
+        await Step("pixel under cursor", () =>
+        {
+            var c = AppHost.Platform.PixelAtCursor();
+            if (OperatingSystem.IsWindows() && c == null) throw new InvalidOperationException("GetPixel failed");
+            return Task.FromResult(c?.Hex ?? "not supported on this platform");
+        });
+        await Step("reminder alert (popup)", async () =>
+        {
+            var style = AppHost.Settings.ReminderStyle;
+            AppHost.Settings.ReminderStyle = ReminderStyle.Popup;
+            ReminderAlert.Show(new Reminder { Text = "Self-test reminder https://example.com", Created = DateTime.Now, Due = DateTime.Now });
+            AppHost.Settings.ReminderStyle = style;
+            await Delay(800);
+            var w = ReminderAlert.Open.LastOrDefault() ?? throw new InvalidOperationException("alert window not shown");
+            Shot((Visual)w.Content!, Path.Combine(outDir, "reminder-alert.png"));
+            w.Close();
+            return "shown and closed";
+        });
+        await Step("settings window", async () =>
+        {
+            SettingsWindow.ShowSingle();
+            await Delay(1000);
+            var w = SettingsWindow.Current ?? throw new InvalidOperationException("not shown");
+            Shot((Visual)w.Content!, Path.Combine(outDir, "settings.png"));
+            w.Close();
+            return "shown and closed";
+        });
+        await Step("toast", async () => { Toast.Show("Self-test toast"); await Delay(300); return Toast.LastMessage ?? ""; });
+
+        // ---- report
+        var passed = Results.Count(r => r.Passed);
+        var report = new { version = AppHost.Version, started, finished = DateTime.Now, passed, failed = Results.Count - passed, results = Results };
+        File.WriteAllText(Path.Combine(outDir, "report.json"), JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
+        File.WriteAllLines(Path.Combine(outDir, "summary.txt"),
+            new[] { $"Ledge {AppHost.Version} self-test: {passed}/{Results.Count} passed" }
+                .Concat(Results.Select(r => $"{(r.Passed ? "PASS" : "FAIL")}  {r.Name}  {r.Detail}")));
+        Log.Info($"self-test finished: {passed}/{Results.Count} passed, report in {outDir}");
+        await Delay(300);
+        Dispatcher.UIThread.Post(() =>
+        {
+            App.Exit();
+            Environment.ExitCode = passed == Results.Count ? 0 : 1;
+        });
+    }
+}

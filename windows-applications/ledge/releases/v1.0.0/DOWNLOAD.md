@@ -1,0 +1,16 @@
+# Download Ledge 1.0.0
+
+Both Windows files for this version are in this folder. Click a file name, then **Download raw file** (or the ⬇ button) on GitHub.
+
+| Type | Size | File |
+|---|---|---|
+| Installer | 44.8 MB | [Ledge-Setup-1.0.0.exe](Ledge-Setup-1.0.0.exe) |
+| Portable (no install) | 51.1 MB | [Ledge-1.0.0-portable.exe](Ledge-1.0.0-portable.exe) |
+
+Check the download against [`SHA256SUMS.txt`](SHA256SUMS.txt):
+
+```powershell
+Get-FileHash .\Ledge-Setup-1.0.0.exe -Algorithm SHA256
+```
+
+Install steps: [`../../INSTALL.md`](../../INSTALL.md). Release notes: [`README.md`](README.md). Source of this version: [`../../versions/v1.0.0`](../../versions/v1.0.0).

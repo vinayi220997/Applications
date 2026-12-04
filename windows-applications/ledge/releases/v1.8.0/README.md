@@ -1,0 +1,309 @@
+# Ledge 1.8.0
+
+Ledge is a dockable command bar for Windows 10 and 11. It is an **original, independent app**
+with its own name, code and icon. It was written from WindowSill's *public* feature descriptions
+and the behaviour of WindowSill's MIT-licensed extensions. It is not affiliated with WindowSill or
+Veler, LLC, and contains none of their code, branding or art. The WindowSill app itself was **not**
+decompiled: its terms (section 11) forbid reverse engineering, so REA was not run on it.
+
+## Files
+
+| File | What it is |
+|---|---|
+| `Ledge-Setup-1.8.0.exe` | Installer (per-user, no admin rights). Installs to `%LOCALAPPDATA%\Programs\Ledge`, adds Start menu entries and an uninstaller. Optional desktop shortcut and "start when I sign in". |
+| `Ledge-1.8.0-portable.exe` | The same app without installing. Double-click to run. |
+| `SHA256SUMS.txt` | Checksums of both files. |
+| `test-results/` | Unit test results and the Linux UI self-test (summary, report, screenshots). |
+
+Both executables are unsigned, so Windows SmartScreen will probably warn on first run ("More info" → "Run anyway").
+They are self-contained 64-bit builds: no .NET install needed.
+
+## Features
+
+| Tool | What it does | Comparison with WindowSill's public behaviour |
+|---|---|---|
+| Bar | Full-width or floating (rounded, centered) style; docks to top, bottom, left or right of any screen; reserves screen space like the taskbar (Windows app bar) or floats; 4 sizes; light/dark/system theme; show/hide shortcut (default Ctrl+Alt+Space); tray icon; right-click menu; drag-and-drop | Same idea. WindowSill's exact look and sizes were not compared (not available here). |
+| **Copy Deck** (new) | Collect several copies into named decks while collection is on, reorder them, and paste them all in order (details below) | Not a WindowSill feature; added at your request. |
+| Clipboard history | Last items as chips right on the bar (0–8, default 3); Ctrl+Alt+V opens the panel from anywhere; text, links, colors, images, files, HTML/RTF; search; pin; delete; clear (keeps pinned); paste back into the app you were using; password-looking items masked; skips items password managers flag; panel hidden from screen capture | WindowSill uses Windows' built-in clipboard history; Ledge keeps its own (default 100 items). |
+| App launcher | Groups of apps, files, folders and links; each group gets a bar button (one item opens directly, several show a list); open all; run as administrator | Same. |
+| Now playing | Title, artist, cover art; previous / play-pause / next on the bar; hidden when nothing plays | Same Windows media session API. |
+| Teams meeting | Mute, camera, raise hand, blur, leave, reactions via Teams' official local API (pairing once); falls back to Teams shortcuts; bar controls only during a meeting | Same API. |
+| Performance | CPU, memory, GPU % on the bar; 60-second graphs; open Task Manager | Same data sources. |
+| Reminders | Countdown rings on the bar for each running reminder; text + minutes (default 30, 1–180, quick buttons); full-screen or popup alert with Dismiss, Snooze 5 min, open links | Same. |
+| Focus timer | Pomodoro: focus / short / long break, configurable, countdown on the bar | Listed on WindowSill's site. |
+| Units & currency | Length, mass, volume, area, speed, data, angle, time, temperature (C/F/K/Rankine/Delisle); 150+ currencies updated daily; type "5 km", "72 °F", "3.5 lb to kg", "€20 to INR"; copied text fills in automatically | Same rate source (fawazahmed0 exchange-api). WindowSill reacts to *selected* text; Ledge uses copied or typed text. |
+| Link tools | Open (default or any installed browser), shorten (is.gd), QR code: copy, or save as PNG/JPG/WEBP/SVG | WindowSill uses its own short.io domain; Ledge uses is.gd. |
+| Image tools | Resize (% or pixels, keep aspect), convert (PNG/JPEG/WEBP/BMP), compress (lossless or quality), combine into PDF; never overwrites | WindowSill uses ImageMagick and supports more formats (AVIF, HEIC, PSD, TIFF output). |
+| Developer tools | JSON format (2/4/tab/minified), sort keys, JSON→YAML, XML format, Base64, escape/unescape, URL/HTML encode, hashes, GUID, Unix time | Same set, plus extras. |
+| Text tools | Case changes, trim/join/sort/dedupe lines, slug, word count; optional AI actions with your own OpenAI-compatible key (encrypted with Windows DPAPI) | WindowSill also offers a paid AI plan; Ledge only uses your key. |
+| Color picker | Pick any pixel on screen; HEX/RGB/HSL with copy; recent colors | Listed on WindowSill's site. |
+| Browser zoom | Zoom in / reset / out buttons while Edge, Chrome, Firefox, Brave, Opera, Vivaldi or Zen is in front | Same. |
+| My commands | Buttons that press a shortcut, run PowerShell, or open something; optionally only for one app | Same idea as WindowSill's custom commands. |
+| Clock & calendar | Time and date on the bar (stacked on side bars), month calendar, week numbers, world clocks | Same idea. |
+| **Selected text** (new) | Select text in any app: the bar shows a quick result (unit/currency conversion, color, link, JSON, word count) and action buttons; replace the selection in place (your clipboard is restored afterwards); password fields are ignored | WindowSill's headline feature. Ledge reads the selection with Windows UI Automation, so it works in apps that expose it (most). |
+| **Upcoming meetings** (new) | Add Outlook or Google calendars by their private iCal address; next meeting on the bar with a countdown, alert before it starts, one-click Join for Teams, Zoom, Meet and Webex; repeating events supported | WindowSill signs in to accounts; Ledge uses the iCal address instead (no sign-in, nothing leaves your PC except fetching the feed). |
+| **Find in text** (new) | Search the selection, clipboard or a dropped .txt/.docx/.pdf: exact words, regex, or similar words; highlights and counts matches | Same idea. |
+| **File tools** (new) | Zip: list, extract, create. PDF: merge, split, pick pages, add or remove a password. Text files: detect and change encoding and line endings | Same idea; WindowSill's video converter is not included. |
+
+Still not included in 1.5.0: calendar sign-in to accounts (iCal addresses instead), video conversion, inline terminal.
+The exact look of WindowSill (spacing, icons, animations) could not be compared, because the original wasn't run or opened here.
+
+
+
+## Fixes in 1.8.0
+
+| Problem you saw | Cause | Fix |
+|---|---|---|
+| In Settings › Manage tools, the switches in the "Turned off" list could not be switched on | The code greyed out the pin and move buttons of turned-off tools. The switch is technically a button too, so it was greyed out as well. My earlier test flipped the switch from code, which works even on a greyed-out switch, so it missed this. | The switch is never greyed out now. The test now also checks that the switch is enabled and clickable. |
+| Minimize jumped to the square's old place, and Maximize jumped to the island's old place, with no animation | Each form had its own saved position, used on every switch | Minimize now shrinks the island into the square **right where it is** (same centre; an island on an edge or corner stays there). Maximize grows the square back into the island from where the square is, kept on screen. It is one smooth 0.24 s size-and-position animation: the grid icon appears as the box compresses, and the tools appear once it has grown. |
+| Hover timers need limits | Request | "Show after hovering" and "Fade again after leaving" are both set in Settings › Personalization › Floating island, from **2 to 10 seconds** (default 3). Older values outside that range are moved to the nearest limit. |
+
+## Floating island bug fixes (1.7.0)
+
+What was wrong, and the fix:
+
+| Problem you saw | Cause | Fix |
+|---|---|---|
+| A hidden island could not be switched back reliably | The island's eye button could only turn Hide **on**; there was no Unhide button on the island | The button is now a Hide / Unhide toggle and changes icon; Unhide is also in the right-click menu and the tray |
+| Hovering on the hidden island did nothing | If the pointer was already on the island when you pressed Hide, the hover timer never started until the pointer left and came back. Windows can also miss "pointer entered/left" when the window changes size under the pointer | Hiding with the pointer on the island starts the 3 s timer at once. On Windows the island also checks the real pointer position 10 times a second |
+| Controls didn't respond while hidden | The first click on a faint island was swallowed (used only to reveal it) | Clicks always reach the buttons; the click also shows the island |
+| Showing a hidden island could silently turn Hide off | With automatic transparency off, a reveal changed the Hide setting | A reveal is always temporary; only Hide / Unhide changes the setting |
+| Minimized island used the Ledge logo in a circle | Design | Square control with a generic 2×2 grid icon and a Maximize button on hover |
+| Minimized circle had its own transparency | Design | The square is at normal opacity unless Hide is on; the same Hide rules apply expanded or minimized |
+
+## Floating island (added in 1.6.0)
+
+Turn it on in **Settings › Personalization › Bar position › Floating**, or right-click the bar › Dock to › Floating.
+The bar becomes a small rounded island that sits on top of other windows and does not reserve screen space.
+
+| What | How it works |
+|---|---|
+| Move | Drag the grip (⋮⋮) at the start of the island, or any empty part of it. It always stays fully on screen. The position is saved as a fraction of the screen, so it comes back in the same place after a restart, a resolution change or a different display scale. |
+| Orientation | Horizontal or Vertical (Settings, or right-click › Island). Switching keeps the island where it is, around its centre. |
+| Placement | **Free** (stays where you drop it), **Snap to edge** (slides to the nearest edge, keeps the other position) or **Snap to corner** (slides to the nearest corner). Snapping is animated. |
+| **Hide / Unhide** | Changes only transparency. The eye button on the island toggles it (it shows **Unhide** while hidden), and so do right-click › Hide / Unhide and the Settings switch. A hidden island keeps its size, shape and place, drops to a low opacity (default 12%, at least 5%), and **stays fully clickable**. Rest the pointer on it for 3 s (adjustable, 2–10 s) and it shows at full opacity; move away for 3 s (2–10 s) and it goes faint again. A click on it also shows it at once. A temporary reveal never turns the Hide setting off. With "Automatic transparency" off it stays faint until you Unhide. |
+| **Minimize / Maximize** | Changes only size and appearance. The island becomes a small square with a generic 2×2 grid icon (no logo). Point at the square and the grid icon turns into a **Maximize** button; click it to bring the island back. Hovering never expands it by itself. Drag the square anywhere; it snaps like the island. Maximize grows the island from where the square is. Auto-minimize (off by default) can be switched on. |
+| Hide + Minimize | Two separate settings that never change each other. Minimize + Hide: the square is faint; after 3 s of hovering it shows at full opacity and then the Maximize button appears; a click on the faint square shows it (it does not expand it). Maximizing keeps Hide as it was. |
+| Safety net | Tray icon › "Show the island normally" turns off Hide and Minimize in one click. |
+| Back to docked | Pick Top, Bottom, Left or Right. The docked bar comes back with your earlier docked settings. |
+
+### How the other settings behave while floating
+
+| Setting | While floating | When docked again |
+|---|---|---|
+| Reserve screen space | Turned off and greyed out, with a note (an island can't reserve space) | Your previous value applies again (it is never overwritten) |
+| Center tools / alignment | Greyed out (the island is sized to its tools) | Your previous value |
+| Bar size (small / medium / large) | Sets the island's thickness | Same |
+| Display (monitor) | The island lives on that display; dragging it to another display updates this | Same |
+| Always on top | The island is always on top | Same as before |
+| Corner style | Rounded = 12 px corners, Flat = 6 px | Same |
+| Backdrop, theme, animations | Apply to the island and the square | Same |
+| Popups | Open beside the island, on whichever side has room | Open from the bar as before |
+
+All island preferences (on/off, orientation, placement, island position, square position, Hide, Minimize, and every timer and level) are saved and restored.
+
+## Manage tools fix (1.6.0)
+
+You reported that a tool turned off in Manage tools could not be turned back on. Cause: since 1.5.0 the smart bar only shows kept tools and recently used ones. A tool switched back on was enabled but was not kept, so it went into **All tools** instead of the bar and looked as if it were still off.
+
+Fixed:
+- Switching a tool back on keeps it on the bar again and puts it back in its usual place.
+- Turned-off tools are listed in their own **Turned off** section in Settings › Manage tools and in the All tools grid.
+- Right-click any tool for **Turn off this tool**; right-click a turned-off tool in All tools for **Turn on this tool**.
+
+If it still fails on your PC, tell me which tool and what you see.
+
+## Smart, minimal bar (new in 1.5.0)
+
+**How I read your request.** "Panel" means the Ledge bar and the popups that open from it. "Applications and features" means Ledge's tools: clipboard, Copy Deck, unit converter, color picker and so on. It does **not** mean other Windows apps you have open. If you also want recently used Windows apps shown on the bar, say so and I'll add it as a separate section.
+
+**What changed on the bar**
+- **Only the tools you keep are always shown.** The defaults are clipboard, Copy Deck, app launcher and clock. Every other tool lives under **All tools**, the grid button at the start of the bar.
+- **Tools you use come to the front.** When you open a tool, it slides into an "in use" section at the start of the bar, most recent first.
+  - A thin blue line under it shrinks to show how long it stays there.
+  - Every use resets the timer (default **10 minutes**).
+  - When the timer runs out, the tool fades back into All tools. The next use brings it straight back.
+  - At most **5** tools are in front at once; older ones go back first.
+  - Tools that are doing something right now stay in front while they are busy: music playing, a reminder or focus timer running, a Teams call, a meeting starting soon, text selected, a browser in front, or Copy Deck collecting.
+- **Copied items show on the bar for a limited time.** Copies from the last **30 minutes** (default), up to **8** items, newest first.
+  - The strip scrolls sideways with the mouse wheel and never takes more than 40% of the bar.
+  - New copies slide in and expired ones fade out. They stay in clipboard history.
+  - Pinned items always stay on the bar.
+  - Click a copy to paste it; right-click for Copy, Pin, Remove and Open history.
+- **Keep a tool on the bar, or stop keeping it:** right-click it, use the pin in its popup header, or use the pin icon in Settings › Personalization › Manage tools.
+- While a popup is open, nothing on the bar moves, so the popup never jumps. Changes wait until it closes.
+
+**Popups (Windows 11 Fluent style)**
+- Rounded corners, a hairline border, and a compact header: icon and title, then pin, settings and close. Popups slide and fade in.
+- Width and height follow your screen size, with a narrower and shorter popup on small screens.
+- Cards highlight softly under the pointer. Their action buttons appear **only on hover**, so lists are clean.
+- **Clipboard history:**
+  - Search box and filter chips (All, Text, Links, Images, Files, Pinned) at the top.
+  - A **sideways-scrolling row of recent cards** with readable previews (the last 30 minutes).
+  - A compact one-line list of everything earlier.
+  - Click any item to paste it. Right-click for Copy, Pin, Add to Copy Deck and Delete. "Clear history" moved into the … menu.
+- **Copy Deck:**
+  - Only the deck picker, a "+" button and Paste Entire Deck / Paste next stay visible.
+  - Rename, Default, Delete deck, Copy all as text and Clear deck moved into the … menu.
+  - Item actions show on hover, and the shortcuts moved into one tooltip line, so more items fit on screen.
+- **All tools** is split into **In use now** (with the minutes left), **Kept on the bar** and **More tools**. Right-click any tile to keep it on the bar or open its settings.
+
+**Settings › Personalization › Smart bar** (all apply immediately)
+
+| Setting | Default | Range |
+|---|---|---|
+| Smart bar on/off (off = the classic bar with every tool) | On | |
+| Keep used tools in front for | 10 min | 1–240 |
+| Most tools in front at once | 5 | 1–12 |
+| Show copied items on the bar for | 30 min | 0–1440 (0 = no time limit) |
+| Copied items on the bar | 8 | 0–20 |
+| Animations | On | |
+
+The theme still follows Windows, or can be set to Light or Dark. Both were checked in screenshots.
+
+**Kept from earlier versions:** every tool, Copy Deck, all shortcuts and all settings work as before. Win+Ctrl+1…9 follows the order on the bar, including tools in the front section. Turning off Smart bar brings back the exact 1.4 bar.
+
+## Copy Deck (added in 1.4.0)
+
+Copy Deck is a multi-item clipboard. While **collection is ON**, every normal copy (Ctrl+C, right-click Copy, screenshots) is also added to the current deck. Your clipboard, Ctrl+V and clipboard history work exactly as before. While it is OFF, nothing is collected.
+
+**On the bar** (styled like the Now playing chip): deck icon, a red dot while collecting, the item count, a record/stop button to turn collection on or off, and a paste button for Paste Entire Deck. Click the deck icon for the popup.
+
+**Popup:**
+- Deck picker with item counts (★ marks the default deck), plus New, Rename, Set default and Delete buttons.
+- Collecting switch with a one-line status.
+- Paste Entire Deck (becomes "Stop pasting" while running), Paste next (n), Copy all as text, Clear deck.
+- Numbered item cards with previews: text (3 lines), formatted text, links (blue, with a link icon), image thumbnails with their size, and files and folders (name, plus "+n more").
+- Each card has a drag handle (drag onto another card to move it there), up and down buttons, Paste this item, and Remove. Double-click a card to paste it.
+- Delete and Clear ask for a confirmation inside the popup. You can turn that off.
+- Light and dark themes follow the app theme.
+
+**Paste Entire Deck:** click where the items should go, then press Ctrl+Alt+Shift+V, or click the button (it pastes into the app you were using before the popup). For each item, in order, Ledge:
+1. puts the item on the clipboard (it retries up to 4 times if another app holds the clipboard);
+2. presses Ctrl+V and waits 350 ms (adjustable) so the app can read it;
+3. presses Enter between items (can be turned off).
+
+Progress shows as "Pasting 3 of 8…". Press the shortcut again to stop. If the target app loses focus, or the clipboard stays busy, pasting **stops at that item and says which one**. Nothing is skipped or removed. Paste next then continues from there. Afterwards your latest normal copy is put back on the clipboard.
+
+**Fallbacks** for apps that miss items:
+- **Paste next** (Ctrl+Alt+Shift+P) pastes one item per press and moves on. The next item is marked on its card.
+- **Copy all as text** puts every text, link and file path on the clipboard as one block, one per line. It says how many images were left out.
+
+**Shortcuts** (all changeable or removable in Settings › Copy Deck):
+
+| Action | Default |
+|---|---|
+| Start/stop collecting | Ctrl+Alt+Shift+C |
+| Open Copy Deck | Ctrl+Alt+Shift+D |
+| Paste entire deck (press again to stop) | Ctrl+Alt+Shift+V |
+| Paste next item | Ctrl+Alt+Shift+P |
+| New deck | Ctrl+Alt+Shift+N |
+| Switch to next deck | Ctrl+Alt+Shift+Right |
+
+The suggested Ctrl+Shift+C / D / V were **not** used. A global shortcut takes the key away from every app, and those keys are already used:
+- Ctrl+Shift+C opens developer tools in browsers and copies in terminals.
+- Ctrl+Shift+V pastes as plain text in browsers, Office and terminals.
+- Ctrl+Shift+D bookmarks all tabs.
+
+Settings checks new shortcuts in three ways:
+- It refuses a shortcut that another Ledge shortcut already uses.
+- It warns about one that common apps use (Ctrl+Shift+C/V/D/N/T/S/Z/P/I/J, Win+V, Win+Shift+S and others).
+- At startup it reports any shortcut Windows says another app has already registered.
+
+**Settings › Copy Deck:**
+- General:
+  - Turn the feature on or off. Off hides the chip and its shortcuts.
+  - Collection when Ledge starts: off (default), on, or remember last state.
+  - Default deck, auto-save, and maximum items per deck (100, range 5–1000).
+- What to collect: text, images, links and files, each on or off.
+- Pasting: new line between items, delay between items, clear deck after a fully successful paste, and confirm before delete/clear.
+- Shortcuts: all six.
+- Storage:
+  - Limit (500 MB), with a warning at 80%.
+  - Usage line, Clean up (removes unused image files), Open folder, and Delete all decks (asks twice).
+
+**Storage:** decks are kept only on this PC, in Ledge's data folder (`%APPDATA%\Ledge`):
+- `decks.json` holds deck names, item order and text.
+- Each image is a separate PNG in the `decks` folder, named by its content hash, so identical images share one file.
+- Deck images are separate from clipboard history images, so trimming or clearing the history never touches a deck.
+- Duplicates are kept as separate items.
+- Images over 25 MB, and images that would pass the storage limit, are refused with a notice.
+- File items store the paths, not copies of the files.
+- Saving uses a temporary file and then replaces the old one, so a crash can't leave half a file. A damaged file is set aside and you start with an empty deck instead of a crash.
+- Nothing is sent anywhere.
+
+**Windows limits (honest):**
+- Windows has one clipboard and no way to "paste a list". Paste Entire Deck works by putting items on the clipboard one at a time and pressing Ctrl+V for you.
+- Ledge can check that the target window is still in front, but **Windows can't tell Ledge whether the app actually accepted each paste**. A slow app may miss an item if the delay is too short. Raise the delay, or use Paste next.
+- Apps running as administrator don't accept keys sent from a normal app, unless Ledge also runs as administrator.
+- Some games, remote desktops and secure fields ignore sent keys.
+- Rich formatting and images paste only where the target app supports them.
+## Testing results (build 1.8.0, 2026-12-03)
+
+| Test | Where | Result |
+|---|---|---|
+| Unit tests (998 cases) | Linux cloud container | **998 / 998 pass.** New and changed tests: the four Hide × Minimize combinations, Hide pressed with the pointer already on the island, repeated pointer reports not restarting the timer, Unhide then Hide again, Maximize keeping Hide and the reveal, no reveal changing the Hide setting, opacity never below 5%. |
+| UI self-test (66 steps), 1600×900 | Linux virtual display | **66 / 66 pass.** Manage tools step now checks that the turned-off tool's switch is enabled and clickable. |
+| Island steps | Linux virtual display | **66 / 66 pass**, using the real 3 s timers. Pointer hover is simulated. The 10 cases from your list: 1 expanded + visible; 2 expanded + Hide (same rect, buttons still hit-testable, reveal after 3 s, faint 3 s after leaving); 3 minimized + visible (shrinks smoothly at the island's own centre, checked half-way through the animation; square, Maximize appears at once on hover, 3.5 s hover does not expand, click restores in place); 4 minimized + Hide (faint, reveal at 3 s then Maximize, faint again after leaving); 5 Hide then Unhide from the faint island; 6 minimized + Hide then restore (first click shows, second restores, Hide stays on); 7 drag while minimized, then Maximize grows the island from the new spot and Minimize shrinks it back there; 8 drag while transparent; 9 horizontal ↔ vertical with Hide and Minimize kept; 10 saved and restored after restart. |
+| Windows build | Cross-compiled | Clean `win-x64` build and installer. |
+| Running on real Windows | Your PC | **1.8.0 has not run on Windows yet.** The animation runs by resizing the window; how smooth it looks on Windows is not seen here. Real mouse hover on Windows is not tested here; the self-test simulates the pointer. |
+
+Screenshots in `test-results/linux-selftest/`: `island-hidden.png`, `island-minimized.png` (grid icon), `island-minimized-hover.png` (Maximize button), `island-minimized-hidden.png`.
+
+## Changes
+
+1.8.0:
+- Fix: Manage tools switches in the Turned off list work again.
+- Minimize / Maximize animate in place (no jump to old saved places).
+- Hover reveal and fade timers limited to 2–10 seconds.
+
+1.7.0:
+- Hide / Unhide toggle on the island, in the right-click menu and in the tray; a hidden island stays clickable; hover timer fixed.
+- Minimize shows a square with a 2×2 grid icon (no logo); Maximize button on hover; hovering never expands it.
+- Hide and Minimize are fully independent; temporary reveals never change the Hide setting.
+- "Circle visibility" setting removed (the square is normal unless hidden). Hidden opacity is at least 5%.
+
+1.6.0:
+- Floating island: drag anywhere, horizontal or vertical, free / edge / corner snapping, saved position.
+- Hide (transparency with hover reveal and fade timers) and Minimize (round button, auto-minimize optional and off by default), independent of each other.
+- Settings reworked for floating; reserve-space and alignment are kept for when you dock again.
+- Fix: turning a tool back on in Manage tools now puts it back on the bar. Turned-off tools have their own section and right-click Turn on / Turn off.
+
+
+1.5.0:
+- Smart bar: recently used and busy tools come to the front for a set time (timer line, reset on use, cap), then go back to All tools. Kept tools are always shown, with keep/unkeep from the right-click menu, the popup header or Settings.
+- The clipboard strip on the bar shows only recent copies (time limit, up to 20 items), scrolls sideways, and animates items in and out.
+- Fluent popups: compact header with pin, settings and close; screen-based size; hover-only card actions; less-used actions in … menus.
+- Clipboard popup: filter chips, a sideways-scrolling row of recent cards, and a compact list of earlier items.
+- All tools grid split into In use now, Kept on the bar and More tools.
+- New Personalization settings for every timer and limit, plus animations on/off. Nothing removed.
+
+1.4.0:
+- New Copy Deck: bar chip, popup, multiple decks, sequential Paste Entire Deck with progress, stop and error reporting, Paste next and Copy all as text fallbacks, six shortcuts with conflict checks, and a Settings › Copy Deck page with storage management.
+- Shortcuts can now use arrow keys.
+
+1.3.0 (after looking at WindowSill on your PC):
+- Personalization page like WindowSill's: backdrop style (same as taskbar / acrylic / solid), corner style (flat / rounded), bar position, bar size (small / medium / large), bar content (center tools, all-tools button, More button), and the tool list with Reset order and Enabled switches.
+- Clipboard: compact mode (one popup instead of chips on the bar), "Maximum number of items", link to Windows clipboard settings.
+- Reminders: "Notification mode" switch. Currency: favourites list with Add and Remove. About: What's new.
+- More (…) menu now starts with What's new.
+
+1.2.0 (from the real WindowSill screenshots you sent):
+- Bar: compact by default (30 px, was 44), sits flush above the taskbar; text chips for clipboard items (links marked ↗); grid button at the start opens all tools; "…" button at the end opens the menu (all tools, settings, dock, hide, exit). Existing installs on the old default height move to compact once.
+- Settings rebuilt: sidebar (General, Personalization, Manage tools, About, then one page per tool); each option is a card with icon, title, description and an On/Off switch or picker; changes apply immediately (no Save button).
+- New: keyboard navigation (Win+Ctrl+1…9 opens the tool at that position), screenshot & recording protection for the whole bar and its panels.
+- Fixes: clipboard search box no longer runs under the scrollbar; settings no longer clip the last row.
+
+1.1.0 (from your feedback that things were missing and worked differently):
+- New: actions on text selected in any app, shown on the bar.
+- New: clipboard items on the bar, and a clipboard shortcut (Ctrl+Alt+V).
+- New: floating bar style; reminder countdown rings; cover art in Now playing; clock stacked on side bars.
+- New tools: upcoming meetings with Join buttons, find in text, zip/PDF/text-file tools.
+- Settings: bar style, clipboard shortcut, items on bar, selection actions on/off. Existing settings are upgraded and the new tools are switched on.
+
+1.0.0: first build.
+
+## Source and rebuilding
+
+Source: `/mnt/project-files/ledge/source/ledge-src-1.8.0.tar.gz` (C#, .NET 8, Avalonia 11).
+Rebuild on Linux with .NET 8 SDK, NSIS and Xvfb: `./build.sh <version> <output folder>`.

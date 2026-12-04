@@ -1,0 +1,474 @@
+{
+  "version": "2.2.0",
+  "started": "2026-12-04T09:15:01.1335493+00:00",
+  "finished": "2026-12-04T09:20:18.5060957+00:00",
+  "passed": 93,
+  "failed": 0,
+  "results": [
+    {
+      "Name": "platform",
+      "Passed": true,
+      "Detail": "Fallback (Unix), Unix 6.18.44.1252, .NET 8.0.34"
+    },
+    {
+      "Name": "dock bar Bottom",
+      "Passed": true,
+      "Detail": "rect 0, 870, 1600, 30, app bar registered: False"
+    },
+    {
+      "Name": "dock bar Top",
+      "Passed": true,
+      "Detail": "rect 0, 0, 1600, 30, app bar registered: False"
+    },
+    {
+      "Name": "dock bar Left",
+      "Passed": true,
+      "Detail": "rect 0, 0, 30, 900, app bar registered: False"
+    },
+    {
+      "Name": "dock bar Right",
+      "Passed": true,
+      "Detail": "rect 1570, 0, 30, 900, app bar registered: False"
+    },
+    {
+      "Name": "seed sample data",
+      "Passed": true,
+      "Detail": "clipboard, launcher, reminder, world clock, command"
+    },
+    {
+      "Name": "copy deck collect",
+      "Passed": true,
+      "Detail": "5 items (text, link, file, image, duplicate), order persisted, combine-as-text 4 lines \u002B 1 image skipped"
+    },
+    {
+      "Name": "copy deck second deck",
+      "Passed": true,
+      "Detail": "2 decks, Research has 1 item"
+    },
+    {
+      "Name": "panel selection",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel clipboard",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel deck",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel launcher",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel media",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel meeting",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel perf",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel reminder",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel pomodoro",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel units",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel url",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel image",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel files",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel finder",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel devtools",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel text",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel color",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel browser",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel commands",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel meetings",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel calendar",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "copy deck panel (Light)",
+      "Passed": true,
+      "Detail": "5 numbered item cards rendered"
+    },
+    {
+      "Name": "copy deck panel (Dark)",
+      "Passed": true,
+      "Detail": "5 numbered item cards rendered"
+    },
+    {
+      "Name": "copy deck bar chip",
+      "Passed": true,
+      "Detail": "chip shown collecting and off"
+    },
+    {
+      "Name": "copy deck paste without a target",
+      "Passed": true,
+      "Detail": "stopped with a clear message, no items lost"
+    },
+    {
+      "Name": "copy deck copy all as text",
+      "Passed": true,
+      "Detail": "Copied 4 items as one text, one per line. Press Ctrl\u002BV anywhere. 1 image was left out."
+    },
+    {
+      "Name": "all tools grid",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "smart bar: used tools come to the front",
+      "Passed": true,
+      "Detail": "in front: meetings, commands, browser, color, text"
+    },
+    {
+      "Name": "smart bar: idle tools go back, using again brings them back",
+      "Passed": true,
+      "Detail": "went back after 2 s, came back on use"
+    },
+    {
+      "Name": "smart bar: keep on bar toggle",
+      "Passed": true,
+      "Detail": "pinned and unpinned"
+    },
+    {
+      "Name": "clipboard panel redesign (Light)",
+      "Passed": true,
+      "Detail": "5 cards"
+    },
+    {
+      "Name": "clipboard panel redesign (Dark)",
+      "Passed": true,
+      "Detail": "5 cards"
+    },
+    {
+      "Name": "bar with animations off",
+      "Passed": true,
+      "Detail": "rebuilt both ways"
+    },
+    {
+      "Name": "classic bar (smart bar off)",
+      "Passed": true,
+      "Detail": "every enabled tool shown, then back to smart"
+    },
+    {
+      "Name": "manage tools: pinned tools listed together on top; unpinning puts a tool back among the others",
+      "Passed": true,
+      "Detail": "pinned \u0022Upcoming meetings\u0022 (last on the list) \u2192 it moved up under \u0022Pinned\u0022 with the other pinned tools, saved; unpinned \u2192 back to its own place at the end of \u0022Other tools\u0022"
+    },
+    {
+      "Name": "manage tools: disable then enable again",
+      "Passed": true,
+      "Detail": "turned off and on again from Settings and from the right-click menu; it comes back on the bar and is saved"
+    },
+    {
+      "Name": "island: switch to floating",
+      "Passed": true,
+      "Detail": "island 1056\u00D738 centred, no space reserved, docked settings kept"
+    },
+    {
+      "Name": "island: drag stays on screen",
+      "Passed": true,
+      "Detail": "clamped at both corners; free drop kept and saved"
+    },
+    {
+      "Name": "island: snap to edge and corner",
+      "Passed": true,
+      "Detail": "left edge (x kept), bottom-right corner (animated)"
+    },
+    {
+      "Name": "island: vertical orientation keeps its place",
+      "Passed": true,
+      "Detail": "38\u00D7526, centre kept, popups open"
+    },
+    {
+      "Name": "island 1: expanded \u002B normal visibility",
+      "Passed": true,
+      "Detail": "full opacity; Hide button present and clickable"
+    },
+    {
+      "Name": "island 2: expanded \u002B Hide (stays interactive; 3 s hover reveal, 3 s fade)",
+      "Passed": true,
+      "Detail": "faint at 12%, same rect, hit-testing reaches the buttons; revealed after 3 s hover, faded 3 s after leaving"
+    },
+    {
+      "Name": "island 5: expanded \u002B Hide, then Unhide",
+      "Passed": true,
+      "Detail": "Unhide works straight from the faint island; full opacity; saved"
+    },
+    {
+      "Name": "island 3: minimized \u002B normal visibility (Maximize on hover, no auto-expand)",
+      "Passed": true,
+      "Detail": "shrinks smoothly into a 52\u00D752 square at the island\u0027s own centre and grows back the same way; grid icon; Maximize appears at once on hover and hides on leave; 3.5 s hover did not expand; click restored the island in place"
+    },
+    {
+      "Name": "island 7: dragging while minimized",
+      "Passed": true,
+      "Detail": "square moved to 502, 40; Maximize grew the island from there (kept on screen), Minimize shrank it back; place saved"
+    },
+    {
+      "Name": "island 4: minimized \u002B Hide (3 s reveal, then Maximize)",
+      "Passed": true,
+      "Detail": "faint square; after 3 s hover full opacity then Maximize; leaving hid Maximize and faded it after 3 s"
+    },
+    {
+      "Name": "island 6: minimized \u002B Hide, then restore",
+      "Passed": true,
+      "Detail": "first click showed the square and Maximize, second restored; Hide stayed on and the island went faint 3 s after leaving"
+    },
+    {
+      "Name": "island 8: dragging while transparent",
+      "Passed": true,
+      "Detail": "moved while faint; still faint, same size, not minimized"
+    },
+    {
+      "Name": "island 9: orientation switch keeps Hide and Minimize",
+      "Passed": true,
+      "Detail": "hidden vertical island; minimized square kept through a switch back to horizontal"
+    },
+    {
+      "Name": "island 10: Hide and Minimize restored after restart",
+      "Passed": true,
+      "Detail": "minimized \u002B hidden saved and restored; back to expanded \u002B visible"
+    },
+    {
+      "Name": "island: state survives restart",
+      "Passed": true,
+      "Detail": "floating, vertical, corner, place (0.46, 0.29) and square place restored"
+    },
+    {
+      "Name": "island: settings page while floating",
+      "Passed": true,
+      "Detail": "floating section shown; reserve space and centre tools greyed out with an explanation"
+    },
+    {
+      "Name": "island: back to docked bar",
+      "Passed": true,
+      "Detail": "docked again with the original edge and reserve-space setting"
+    },
+    {
+      "Name": "image tool: add several pictures at once, with thumbnails",
+      "Passed": true,
+      "Detail": "4 pictures (JPEG, PNG with transparency, WEBP, BMP) added in one go with thumbnails; a non-picture was skipped"
+    },
+    {
+      "Name": "image tool: paste a copied picture, and from Clipboard history",
+      "Passed": true,
+      "Detail": "pasted twice from the clipboard (each shows as a thumbnail, saved under Pictures \u203A Ledge); 0 picture(s) offered from Clipboard history; remove works"
+    },
+    {
+      "Name": "image tool: compress every picture (real size drop)",
+      "Passed": true,
+      "Detail": "photo.jpg 261.1 KB\u219269.2 KB; logo.png 215.6 KB\u219268.7 KB; pic.webp 114.8 KB\u219215.6 KB; scan.bmp 468.8 KB\u219243.4 KB; pasted-20261204-091646.png 753 B\u2192102 B"
+    },
+    {
+      "Name": "image tool: resize and convert every picture",
+      "Passed": true,
+      "Detail": "50% resize gave exact sizes for all; converted all to JPEG at the same size"
+    },
+    {
+      "Name": "image tool: PDF from one and from all pictures",
+      "Passed": true,
+      "Detail": "5-page PDF (1.7 MB); a single-picture A4 PDF works too"
+    },
+    {
+      "Name": "image tool: Copy puts the processed picture on the clipboard",
+      "Passed": true,
+      "Detail": "result copied as a picture 1200\u00D7800; feedback: \u0022Result copied. Paste it anywhere with Ctrl\u002BV.\u0022"
+    },
+    {
+      "Name": "image tool: preview window shows sizes, settings and expected output",
+      "Passed": true,
+      "Detail": "original size and dimensions, current settings, expected output (1200 \u00D7 800 px, JPEG, 22.4 KB (91% smaller)) and final result shown"
+    },
+    {
+      "Name": "image tool: editing canvas (crop, rotate, flip, free transform, resize, adjust, undo, save, copy)",
+      "Passed": true,
+      "Detail": "turned, flipped, cropped to half (crop box drawn), adjusted, undo/redo, resized to 200 px wide; saved photo_edited.jpg at 200\u00D7300; Copy put it on the clipboard and in Clipboard history as a 200\u00D7300 image"
+    },
+    {
+      "Name": "crop: 8 handles (real mouse drags), Shift keeps shape, Alt from centre, every ratio incl. custom",
+      "Passed": true,
+      "Detail": "real mouse drags: right edge widened only the width; top edge moved only the top; Shift \u002B corner kept the shape; Alt \u002B edge grew both sides; 1:1, 4:3, 3:4, 16:9, 9:16, 3:2, 2:3, Original and Custom 5:2 all held while dragging; applied 545\u00D7219"
+    },
+    {
+      "Name": "perspective crop: drag 4 corners, straighten to a rectangle, cancel and reset, crossed corners refused",
+      "Passed": true,
+      "Detail": "real mouse drag moved a corner; corners placed on an angled page; crossed corners refused; cancel left it unchanged; applied \u2192 straightened 632\u00D7393 page; undo works"
+    },
+    {
+      "Name": "image layers: text, brush, line and shapes are separate editable layers (create, move, resize, rotate, endpoints)",
+      "Passed": true,
+      "Detail": "text placed by click, typed, made bold; brush: 2 strokes on one layer, eraser stroke, undo/redo; line drawn straight with Shift, endpoint dragged; shape moved with a real drag; resized by its corner; rotated to 90\u00B0; 11 shape kinds; 14 layers; exported 1200\u00D7800 with the layers flattened, original file unchanged"
+    },
+    {
+      "Name": "layers panel: select, rename, hide/show, lock, reorder, duplicate, delete, merge, opacity, saved with the picture",
+      "Passed": true,
+      "Detail": "3 shapes \u2192 3 rows; row click selects; renamed; eye hides (export differs) and shows; lock blocks moving and deleting; reorder; duplicate; delete \u002B undo; opacity 40%; merge down \u2192 1 picture layer with identical output; closed and reopened \u2192 2 layers restored (2 layers)"
+    },
+    {
+      "Name": "background: detect subject, remove / blur / colour on a layer, selection brush add/subtract, invert, refine",
+      "Passed": true,
+      "Detail": "detected the subject (IoU 1.00 with the true shape); Remove \u2192 transparent PNG corner, subject kept; Blur \u2192 opaque, no red halo beside the subject (#ffa3c8dd); Colour #00C853 behind; real brush subtract 0.154\u21920.139, add \u2192 0.149, undo \u00D72 \u2192 0.154; invert 0.846; refine edges ran; hiding the layer gives back the original pixels"
+    },
+    {
+      "Name": "magic eraser: brush over an object, release \u2192 rebuilt from surroundings at full size, compare, retry, multiple removals, no freeze",
+      "Passed": true,
+      "Detail": "real mouse stroke over a tree trunk; rebuilt in 0.7 s while the window answered within 5 ms; patch kept at full resolution; result 1600\u00D71000 with no trunk colour left (sky blue 224, grass green 130); compare toggle; retry \u2192 new result (seed 2); second removal \u2192 2 layers; undo"
+    },
+    {
+      "Name": "crop: add custom ratios (width \u00D7 height \u2192 5:7), save, apply, no duplicates, remove with \u00D7, kept after restart",
+      "Passed": true,
+      "Detail": "typed 5 \u00D7 7 and pressed Save ratio (real clicks and drag) \u2192 \u00225:7\u0022 saved, selected and listed after 2:3; 21:9 saved; 10 \u00D7 14 refused (10:14 is the same shape as 5:7, which is already saved.); 4 \u00D7 3 refused (4:3 is already a built-in ratio.); crop box held 5:7 while dragging (548\u00D7766), applied \u2192 548\u00D7766; \u00D7 removed 21:9; built-in ratios have no \u00D7 and can\u0027t be removed; saved ratio still there after reloading settings and in a new editor window"
+    },
+    {
+      "Name": "workspace: wheel zoom towards the cursor, pan (middle button, Space \u002B drag, Hand tool), Fit / 100% / Reset; picture size untouched",
+      "Passed": true,
+      "Detail": "fitted at 30%; real wheel \u2192 51%, the point under the cursor stayed put; middle-button drag panned 120\u00D760 px; Space \u002B drag panned; Hand tool drag panned; 100% = actual pixels; Fit to screen and Reset view; the picture stays 2400\u00D71600 and unedited"
+    },
+    {
+      "Name": "workspace: several pictures as layers: add, select several (box and Shift\u002Bclick), move together, resize/rotate, align, distribute, copy/paste, duplicate, delete, whole-canvas export",
+      "Passed": true,
+      "Detail": "3 pictures added at their own size; selection box picked 2 (real drag), Shift\u002Bclick added the 3rd; dragged together (same offset); aligned tops; distributed (gaps 0.025 = 0.025); copy \u002B paste \u2192 3 more, deleted; duplicate \u002B undo; rotated and resized with handles; one moved outside the picture: picture export 1200\u00D7800, whole-canvas export 1592\u00D7800 PNG"
+    },
+    {
+      "Name": "clipboard audit: Ledge copies recorded once, restores not recorded, Explorer files = one item with preview",
+      "Passed": true,
+      "Detail": "picture Copy (twice) \u2192 1 image item; tool text Copy \u2192 1 item (no second one from the watcher); Ledge\u0027s own restore \u2192 0 items; HTML kept; Explorer copy of a picture \u002B a document \u2192 1 item with thumbnail, size and paths: 2 files: holiday.png, notes.txt (1.1 KB)"
+    },
+    {
+      "Name": "maximum view: popup has a Maximum button that opens the side panel",
+      "Passed": true,
+      "Detail": "Maximum in the Clipboard pop-up opened the side panel on the Clipboard tab group, showing Clipboard History"
+    },
+    {
+      "Name": "maximum view: right side, bottom-anchored, width change",
+      "Passed": true,
+      "Detail": "rests on the bottom of the work area at the right; width 480 \u2192 700 px; moved to the left and back; saved"
+    },
+    {
+      "Name": "Clipboard tab group: dropdown switches History \u21C4 Copy Deck, each keeps its state",
+      "Passed": true,
+      "Detail": "real mouse clicks: dropdown lists Clipboard History and Copy Deck; switched to Copy Deck (26 controls); last choice saved; switching back reuses the same pages (state kept)"
+    },
+    {
+      "Name": "tabs: \u002B opens tools; the X button closes tabs (real clicks); groups survive closing",
+      "Passed": true,
+      "Detail": "real mouse clicks on X closed a tool tab and the Clipboard group tab (the group itself is kept); Copy Deck opens inside its group; empty state; tabs saved and restored"
+    },
+    {
+      "Name": "Launcher: create a Tab Group (max 5 enforced in the UI), open it as one grouped tab",
+      "Passed": true,
+      "Detail": "Create Tab Group \u2192 ticked 5 tools, the 6th is disabled (\u00225 of 5\u0022); renamed; card shown; Open put it in the tab bar as one grouped tab (badge), dropdown switch kept; saved; closing the tab kept the group"
+    },
+    {
+      "Name": "Launcher: App Group with tools opens them all once (no duplicates)",
+      "Passed": true,
+      "Detail": "an App Group with Units (added twice) and Calendar opened 2 tabs; opening again didn\u0027t duplicate them"
+    },
+    {
+      "Name": "Reserve Screen Window: full-height strip; pop-ups open beside it, not over it",
+      "Passed": true,
+      "Detail": "on: a 460\u00D7900 px strip at the left; the Clipboard pop-up opened at x=466, beside it (strip ends at 460); off: released. Bug repro: reserve on the right then off \u2192 panel back at the right edge and bottom with full-height %, not the middle; Height % box disabled while reserving and enabled after"
+    },
+    {
+      "Name": "settings Home: every tool with use, shortcuts and open buttons",
+      "Passed": true,
+      "Detail": "21 tool cards with status, use count and shortcuts; quick-open buttons; full shortcut list"
+    },
+    {
+      "Name": "performance sample",
+      "Passed": true,
+      "Detail": "CPU 0.6%, RAM 15% of 15.7 GB, GPU n/a"
+    },
+    {
+      "Name": "media session query",
+      "Passed": true,
+      "Detail": "no media playing (ok)"
+    },
+    {
+      "Name": "pixel under cursor",
+      "Passed": true,
+      "Detail": "not supported on this platform"
+    },
+    {
+      "Name": "reminder alert (popup)",
+      "Passed": true,
+      "Detail": "shown and closed"
+    },
+    {
+      "Name": "settings window",
+      "Passed": true,
+      "Detail": "shown, 14 pages rendered"
+    },
+    {
+      "Name": "toast",
+      "Passed": true,
+      "Detail": "Self-test toast"
+    }
+  ]
+}

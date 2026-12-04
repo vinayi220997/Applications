@@ -1,0 +1,36 @@
+Source: %USERPROFILE%\AppData\Roaming\Ledge\ledge.log on the person's PC (5,365 bytes, 67 lines, last written 2026-12-04 10:31:21). Copied 2026-12-04, read-only.
+Summary: 3 "Call from invalid thread" entries, all under Ledge 1.8.0 (03:03:40, 03:04:00 Resize via ToggleButton.IsChecked; 03:04:05 Convert via NumericUpDown.Value), read inside a Task.Run lambda (ImageSill CreatePanel b__11/b__12 in a Select().ToList()). None logged since 1.9.0 / 2.0.0 started.
+
+2026-12-03 00:05:54 INFO Ledge 1.1.0 started on Windows
+2026-12-03 08:29:04 INFO Ledge 1.3.0 started on Windows
+2026-12-03 09:40:31 INFO Ledge 1.4.0 started on Windows
+2026-12-03 10:46:03 INFO Ledge 1.5.0 started on Windows
+2026-12-03 10:48:21 ERROR action Add: System.FormatException: That isn't a web address.
+   at Ledge.App.Ui.MeetingsSill.<>c__DisplayClass25_0.<<CreatePanel>b__2>d.MoveNext()
+2026-12-03 11:28:45 INFO Ledge 1.5.0 started on Windows
+2026-12-03 22:36:30 INFO Ledge 1.5.0 started on Windows
+2026-12-04 01:10:16 ERROR action Resize: System.InvalidOperationException: Choose some images first.
+2026-12-04 01:14:05 INFO Ledge 1.6.0 started on Windows
+2026-12-04 02:01:39 INFO Ledge 1.7.0 started on Windows
+2026-12-04 02:22:11 INFO Ledge 1.8.0 started on Windows
+2026-12-04 03:03:40 ERROR action Resize: System.InvalidOperationException: Call from invalid thread
+   at Avalonia.Threading.Dispatcher.<VerifyAccess>g__ThrowVerifyAccess|16_0()
+   at Avalonia.Controls.Primitives.ToggleButton.get_IsChecked()
+   at Ledge.App.Ui.ImageSill.<>c__DisplayClass8_0.<CreatePanel>b__11(String f)
+   at System.Linq.Enumerable.SelectListIterator`2.ToList()
+   at Ledge.App.Ui.ImageSill.<>c__DisplayClass8_2.<CreatePanel>b__10()
+   at System.Threading.Tasks.Task`1.InnerInvoke()
+   ...
+   at Ledge.App.Ui.ImageSill.<>c__DisplayClass8_0.<<CreatePanel>g__Run|2>d.MoveNext()
+   at Ledge.App.Ui.U.<>c__DisplayClass3_0.<<BtnAsync>b__1>d.MoveNext()
+2026-12-04 03:04:00 ERROR action Resize: (same as above)
+2026-12-04 03:04:05 ERROR action Convert: System.InvalidOperationException: Call from invalid thread
+   at Avalonia.Threading.Dispatcher.<VerifyAccess>g__ThrowVerifyAccess|16_0()
+   at Avalonia.Controls.NumericUpDown.get_Value()
+   at Ledge.App.Ui.ImageSill.<>c__DisplayClass8_0.<CreatePanel>b__12(String f)
+   at System.Linq.Enumerable.SelectListIterator`2.ToList()
+   at Ledge.App.Ui.ImageSill.<>c__DisplayClass8_2.<CreatePanel>b__10()
+   at System.Threading.Tasks.Task`1.InnerInvoke()
+   ...
+2026-12-04 04:09:49 INFO Ledge 1.9.0 started on Windows
+2026-12-04 10:31:21 INFO Ledge 2.0.0 started on Windows

@@ -1,0 +1,597 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
+using Ledge.Core;
+using Material.Icons;
+
+namespace Ledge.App.Ui;
+
+/// <summary>Settings: a sidebar of pages on the left, cards with switches on the right. Changes apply immediately.</summary>
+public sealed partial class SettingsWindow : Window
+{
+    static SettingsWindow? _open;
+
+    public static void ShowSingle() => ShowPage(null);
+    public static void ShowTools() => ShowPage("personalization");
+
+    public static void ShowPage(string? page)
+    {
+        App.Bar?.OpenFlyout?.Hide();
+        if (_open == null)
+        {
+            _open = new SettingsWindow();
+            _open.Closed += (_, _) => _open = null;
+            _open.Show();
+        }
+        if (page != null) _open.Navigate(page);
+        _open.Activate();
+    }
+
+    public static SettingsWindow? Current => _open;
+    public IReadOnlyList<string> PageIds => _pages.Keys.ToList();
+
+    readonly ContentControl _content = new();
+    readonly StackPanel _nav = new() { Spacing = 2 };
+    readonly Dictionary<string, (Button Button, string Title, Func<Control> Build)> _pages = new();
+    string _current = "";
+    static LedgeSettings S => AppHost.Settings;
+
+    public SettingsWindow()
+    {
+        Title = "Settings - Ledge";
+        Width = 900; Height = 620;
+        MinWidth = 640; MinHeight = 420;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        Icon = App.Bar?.Icon;
+
+        AddPage("home", "Home", MaterialIconKind.HomeOutline, HomePage);
+        AddPage("general", "General", MaterialIconKind.CogOutline, GeneralPage);
+        AddPage("personalization", "Personalization", MaterialIconKind.Brush, PersonalizationPage);
+        AddPage("about", "About", MaterialIconKind.InformationOutline, AboutPage);
+        _nav.Children.Add(new TextBlock { Text = "Tools", FontSize = 13, Opacity = 0.75, Margin = new Thickness(12, 14, 0, 4) });
+        AddPage("clipboard", "Clipboard history", MaterialIconKind.ClipboardTextClockOutline, ClipboardPage);
+        AddPage("deck", "Copy Deck", MaterialIconKind.CardsOutline, DeckPage);
+        AddPage("selection", "Selected text", MaterialIconKind.FormatTextVariant, SelectionPage);
+        AddPage("ai", "AI writing", MaterialIconKind.CreationOutline, AiPage);
+        AddPage("currency", "Currency converter", MaterialIconKind.CurrencyUsd, CurrencyPage);
+        AddPage("media", "Media control", MaterialIconKind.PlayCircleOutline, MediaPage);
+        AddPage("reminders", "Short-term reminders", MaterialIconKind.BellOutline, RemindersPage);
+        AddPage("focus", "Focus timer", MaterialIconKind.TimerOutline, FocusPage);
+        AddPage("clock", "Clock & calendar", MaterialIconKind.CalendarMonthOutline, ClockPage);
+        AddPage("perf", "Performance", MaterialIconKind.Speedometer, PerfPage);
+
+        var navHost = new Border
+        {
+            Width = 260,
+            Padding = new Thickness(8, 12, 8, 8),
+            Child = new ScrollViewer { Content = _nav, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled },
+        };
+        var root = new DockPanel();
+        DockPanel.SetDock(navHost, Avalonia.Controls.Dock.Left);
+        root.Children.Add(navHost);
+        root.Children.Add(new Border { Background = CardBackground(0x0C), CornerRadius = new CornerRadius(8, 0, 0, 0), Child = _content });
+        Content = root;
+        Navigate("home");
+    }
+
+    void AddPage(string id, string title, MaterialIconKind icon, Func<Control> build)
+    {
+        var b = new Button
+        {
+            Content = U.Row(12, U.Icon(icon, 16), new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center }),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+            Background = Brushes.Transparent, BorderThickness = new Thickness(0),
+            Padding = new Thickness(12, 8), CornerRadius = new CornerRadius(4),
+        };
+        b.Click += (_, _) => Navigate(id);
+        _pages[id] = (b, title, build);
+        _nav.Children.Add(b);
+    }
+
+    public void Navigate(string id)
+    {
+        if (!_pages.TryGetValue(id, out var page)) return;
+        _current = id;
+        foreach (var (key, p) in _pages)
+        {
+            p.Button.Background = key == id ? CardBackground(0x22) : Brushes.Transparent;
+            p.Button.FontWeight = key == id ? FontWeight.SemiBold : FontWeight.Normal;
+        }
+        Control body;
+        try { body = page.Build(); }
+        catch (Exception ex) { Log.Error("settings page " + id, ex); body = U.Text("This page failed to open: " + ex.Message); }
+        _content.Content = new ScrollViewer
+        {
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = new StackPanel
+            {
+                Margin = new Thickness(28, 20, 28, 28), Spacing = 6, MaxWidth = 900,
+                Children = { new TextBlock { Text = page.Title, FontSize = 26, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 0, 0, 12) }, body },
+            },
+        };
+    }
+
+    // ------------------------------------------------------------------ building blocks
+
+    static IBrush CardBackground(byte alpha) => new SolidColorBrush(Color.FromArgb(alpha, 0x80, 0x80, 0x80));
+
+    static void Apply(bool hotkeys = false)
+    {
+        AppHost.SaveSettings();
+        if (hotkeys) App.RegisterHotkey();
+    }
+
+    static Control Header(string text) => new TextBlock { Text = text, FontSize = 14, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 14, 0, 4) };
+
+    /// <summary>One settings row: icon, title, description, and the control on the right.</summary>
+    static Control Card(MaterialIconKind icon, string title, string description, Control? control)
+    {
+        var text = U.Col(1, new TextBlock { Text = title, FontSize = 14 });
+        if (!string.IsNullOrEmpty(description)) text.Children.Add(new TextBlock { Text = description, FontSize = 12, Opacity = 0.72, TextWrapping = TextWrapping.Wrap });
+        text.VerticalAlignment = VerticalAlignment.Center;
+        var iconCtl = U.Icon(icon, 20);
+        iconCtl.Margin = new Thickness(0, 0, 16, 0);
+        iconCtl.VerticalAlignment = VerticalAlignment.Center;
+        var row = new DockPanel { MinHeight = 44 };
+        DockPanel.SetDock(iconCtl, Avalonia.Controls.Dock.Left);
+        row.Children.Add(iconCtl);
+        if (control != null)
+        {
+            control.VerticalAlignment = VerticalAlignment.Center;
+            control.Margin = new Thickness(16, 0, 0, 0);
+            DockPanel.SetDock(control, Avalonia.Controls.Dock.Right);
+            row.Children.Add(control);
+        }
+        row.Children.Add(text);
+        return new Border { Background = CardBackground(0x14), CornerRadius = new CornerRadius(6), Padding = new Thickness(16, 10), Child = row };
+    }
+
+    static ToggleSwitch Switch(bool value, Action<bool> set, bool hotkeys = false)
+    {
+        var t = new ToggleSwitch { IsChecked = value, OnContent = "On", OffContent = "Off", MinWidth = 0 };
+        t.IsCheckedChanged += (_, _) => U.Safe(() => { set(t.IsChecked == true); Apply(hotkeys); });
+        return t;
+    }
+
+    static ComboBox Choice(string[] items, int selected, Action<int> set)
+    {
+        var c = new ComboBox { ItemsSource = items, SelectedIndex = Math.Clamp(selected, 0, items.Length - 1), MinWidth = 180 };
+        c.SelectionChanged += (_, _) => U.Safe(() => { if (c.SelectedIndex >= 0) { set(c.SelectedIndex); Apply(); } });
+        return c;
+    }
+
+    static NumericUpDown Number(int value, int min, int max, Action<int> set, int step = 1)
+    {
+        var n = U.Number(value, min, max, step);
+        n.ValueChanged += (_, _) => U.Safe(() => { if (n.Value is { } v) { set((int)v); Apply(); } });
+        return n;
+    }
+
+    /// <summary>Text applied when the box loses focus or Enter is pressed; <paramref name="set"/> may throw to reject it.</summary>
+    static TextBox Field(string watermark, string value, Action<string> set, bool hotkeys = false, double width = 220)
+    {
+        var t = U.Input(watermark, value);
+        t.Width = width;
+        var last = value;
+        void Commit()
+        {
+            var v = (t.Text ?? "").Trim();
+            if (v == last) return;
+            try { set(v); last = v; Apply(hotkeys); }
+            catch (Exception ex) { Toast.Show(ex.Message, error: true); t.Text = last; }
+        }
+        t.LostFocus += (_, _) => Commit();
+        t.KeyDown += (_, e) => { if (e.Key == Avalonia.Input.Key.Enter) Commit(); };
+        return t;
+    }
+
+    static string CheckHotkey(string v, bool allowEmpty)
+    {
+        if (allowEmpty && v.Length == 0) return v;
+        if (!HotkeyParser.TryParse(v, out _, out _)) throw new FormatException("A shortcut needs a modifier and a key, like Ctrl+Alt+Space or Win+Shift+L.");
+        return v;
+    }
+
+    // ------------------------------------------------------------------ pages
+
+    Control GeneralPage() => U.Col(6,
+        Card(MaterialIconKind.Power, "Start Ledge with Windows", "Start Ledge automatically after you sign in to your computer",
+            Switch(S.StartWithWindows, v => S.StartWithWindows = v)),
+        Card(MaterialIconKind.ThemeLightDark, "App theme", "Light, dark, or follow Windows",
+            Choice(new[] { "Use Windows setting", "Dark", "Light" }, (int)S.Theme, i => S.Theme = (ThemeMode)i)),
+        Header("Interaction"),
+        Card(MaterialIconKind.KeyboardOutline, "Keyboard navigation", "Use Win+Ctrl+[Num] to open the tool at that position on the bar",
+            Switch(S.KeyboardNavigation, v => S.KeyboardNavigation = v, hotkeys: true)),
+        Card(MaterialIconKind.EyeOutline, "Show or hide the bar", "Shortcut that toggles the bar from anywhere",
+            Field("Ctrl+Alt+Space", S.ToggleHotkey, v => S.ToggleHotkey = CheckHotkey(v, false), hotkeys: true, width: 180)),
+        Card(MaterialIconKind.ClipboardTextClockOutline, "Open clipboard history", "Shortcut that opens the clipboard from anywhere. Leave empty to turn it off",
+            Field("Ctrl+Alt+V", S.ClipboardHotkey, v => S.ClipboardHotkey = CheckHotkey(v, true), hotkeys: true, width: 180)),
+        Card(MaterialIconKind.FormatTextVariant, "Actions for selected text", "When you select text in any app, show matching actions on the bar",
+            Switch(S.SelectionActions, v => S.SelectionActions = v)),
+        Header("Privacy"),
+        Card(MaterialIconKind.MonitorEye, "Screenshot & recording protection",
+            "Prevent screen recorders and screenshots from capturing Ledge. Useful if the bar may show personal information, such as from the clipboard",
+            Switch(S.ProtectFromCapture, v => S.ProtectFromCapture = v)),
+        Card(MaterialIconKind.ShieldLockOutline, "Protect the clipboard panel", "Hide the clipboard panel from screenshots even when the bar itself can be captured",
+            Switch(S.ExcludeFromScreenCapture, v => S.ExcludeFromScreenCapture = v)));
+
+    Control PersonalizationPage()
+    {
+        var screens = App.Bar?.Screens.All ?? Array.Empty<Avalonia.Platform.Screen>();
+        var screenNames = screens.Select((sc, i) => $"{i + 1}: {sc.Bounds.Width}×{sc.Bounds.Height}{(sc.IsPrimary ? " (main)" : "")}").DefaultIfEmpty("1: main").ToArray();
+        int[] sizes = { 26, 30, 40 };
+        var sizeIndex = Array.FindIndex(sizes, x => x >= S.Thickness);
+        return U.Col(6,
+            Card(MaterialIconKind.ThemeLightDark, "App theme", "Select which app theme to display",
+                Choice(new[] { "Use system settings", "Dark", "Light" }, (int)S.Theme, i => S.Theme = (ThemeMode)i)),
+            Card(MaterialIconKind.Blur, "Backdrop style", "Select the background style for the bar",
+                Choice(new[] { "Same as taskbar", "Acrylic", "Solid" }, (int)S.Backdrop, i => S.Backdrop = (Backdrop)i)),
+            Card(MaterialIconKind.RoundedCorner, "Corner style", S.Floating ? "Corner roundness of the floating island" : "Select the corner style for the bar",
+                Choice(new[] { "Flat", "Rounded" }, (int)S.Style, i => S.Style = (BarStyle)i)),
+            Card(MaterialIconKind.DockBottom, "Bar position", "Dock the bar to a screen edge, or make it a floating island you can move anywhere",
+                Choice(new[] { "Bottom", "Top", "Left", "Right", "Floating" }, S.Floating ? 4 : (int)S.Edge, i =>
+                {
+                    // the docked edge is kept while floating, so switching back restores it
+                    if (i == 4) S.Floating = true; else { S.Floating = false; S.Edge = (DockEdge)i; }
+                    Dispatcher.UIThread.Post(() => Navigate("personalization"));
+                })),
+            Card(MaterialIconKind.ArrowExpandVertical, S.Floating ? "Island size" : "Bar size", S.Floating ? "Height of a horizontal island (width of a vertical one)" : "Select the size the bar should be",
+                Choice(new[] { "Small", "Medium", "Large" }, sizeIndex < 0 ? 2 : sizeIndex, i => S.Thickness = sizes[i])),
+            Card(MaterialIconKind.Monitor, "Display", S.Floating ? "The screen the island starts on. Dragging the island to another screen changes this" : "The screen that shows the bar",
+                Choice(screenNames, S.MonitorIndex, i => S.MonitorIndex = i)),
+            Card(MaterialIconKind.DockWindow, "Reserve screen space",
+                S.Floating ? "Not used while floating: the island never takes screen space. Your choice is kept and comes back when you dock the bar" : "Windows don't go under the bar, like with the taskbar",
+                Switch(S.ReserveSpace, v => S.ReserveSpace = v).Also(t => t.IsEnabled = !S.Floating)),
+            FloatingSection(),
+            Header("Maximum view (side panel)"),
+            Card(MaterialIconKind.DockRight, "Side", "Where the Maximum view panel sits. It rests on the bottom of the screen, like the bar's pop-ups (or fills a reserved strip, below)",
+                Choice(new[] { "Right", "Left" }, S.ExpandedSide == "Left" ? 1 : 0, i => S.ExpandedSide = i == 1 ? "Left" : "Right")),
+            Card(MaterialIconKind.ArrowExpandHorizontal, "Width", "320 to 1000. You can also drag the panel's inner edge",
+                Number(S.ExpandedWidth, 320, 1000, v => S.ExpandedWidth = v, 20)),
+            Card(MaterialIconKind.ArrowExpandVertical, "Height (% of the screen)", "Measured up from the bottom of the screen",
+                Number(S.ExpandedHeightPercent, 40, 100, v => S.ExpandedHeightPercent = v, 5)),
+            Card(MaterialIconKind.DockWindow, "Reserve Screen Window", "Keep a full-height strip of the screen for Maximum view, like the taskbar: maximized windows shrink to fit beside it and Ledge pop-ups open beside it instead of on top. Off: it floats above other windows",
+                Switch(S.ExpandedReserve, v => { S.ExpandedReserve = v; SidePanelWindow.Current?.Place(); })),
+            Card(MaterialIconKind.ArrowExpand, "Open Maximum view", "The Clipboard tab group (Clipboard History and Copy Deck), plus any tool or tab group you add with +",
+                U.Btn("Open", () => SidePanelWindow.Open())),
+            Header("Smart bar"),
+            Card(MaterialIconKind.AutoFix, "Smart bar", "Show only the tools you keep on the bar. Tools you use come to the front for a while, then go back to All tools",
+                Switch(S.SmartBar, v => S.SmartBar = v, hotkeys: true)),
+            Card(MaterialIconKind.TimerSandEmpty, "Keep used tools in front for (minutes)", "Each use restarts the timer. A thin line under the tool shows the time left",
+                Number(S.ActiveToolMinutes, 1, 240, v => S.ActiveToolMinutes = v)),
+            Card(MaterialIconKind.ViewColumnOutline, "Most tools in front at once", "Older ones go back first",
+                Number(S.MaxActiveTools, 1, 12, v => S.MaxActiveTools = v)),
+            Card(MaterialIconKind.ClipboardClockOutline, "Show copied items on the bar for (minutes)", "Older copies leave the bar but stay in clipboard history. 0 keeps the newest items always. Pinned items always stay",
+                Number(S.ClipboardVisibleMinutes, 0, 1440, v => S.ClipboardVisibleMinutes = v, 5)),
+            Card(MaterialIconKind.Pound, "Copied items on the bar", "Most items in the strip. Scroll it sideways with the mouse wheel",
+                Number(S.ClipboardItemsOnBar, 0, 20, v => S.ClipboardItemsOnBar = v)),
+            Card(MaterialIconKind.Animation, "Animations", "Subtle motion when tools and copied items come and go",
+                Switch(S.Animations, v => S.Animations = v)),
+            Header("Bar content"),
+            Card(MaterialIconKind.FormatAlignCenter, "Center tools", S.Floating ? "Not used while floating: the island is exactly as long as its tools" : "Align the tools to the start or the center of the bar",
+                Switch(S.CenterTools, v => S.CenterTools = v).Also(t => t.IsEnabled = !S.Floating)),
+            Card(MaterialIconKind.ViewGridOutline, "Show the all-tools button", "The grid button at the start of the bar. Win+Ctrl+[Num] still works without it",
+                Switch(S.ShowToolsButton, v => S.ShowToolsButton = v)),
+            Card(MaterialIconKind.DotsHorizontal, "Show More button", "Display the More (…) button to access settings. When hidden, right-click an empty spot on the bar",
+                Switch(S.ShowMoreButton, v => S.ShowMoreButton = v)),
+            Card(MaterialIconKind.Label, "Show tool names", "Show a label next to each icon on the bar",
+                Switch(S.ShowLabels, v => S.ShowLabels = v)),
+            Card(MaterialIconKind.EyeOffOutline, "Hide idle tools", "Hide tools that have nothing to show right now, like media controls when nothing plays",
+                Switch(S.ContextAware, v => S.ContextAware = v)),
+            Header("Manage tools"),
+            ToolsPage());
+    }
+
+    /// <summary>Floating island options, shown only when Bar position is Floating.</summary>
+    Control FloatingSection()
+    {
+        if (!S.Floating) return new Panel();
+        void Bar(Action<Ui.BarWindow> a) { if (App.Bar is { } b) a(b); }
+        var hide = Switch(S.IslandHidden, v => S.IslandHidden = v);
+        var mini = Switch(S.IslandMinimized, v => S.IslandMinimized = v);
+        return U.Col(6,
+            Header("Floating island"),
+            U.Caption("Drag the island by its grip (or any empty spot) to move it. Right-click it for these options too."),
+            Card(MaterialIconKind.ArrowSplitVertical, "Orientation", "Lay the island out in a row or a column. It stays where it is",
+                Choice(new[] { "Horizontal", "Vertical" }, (int)S.IslandOrientation, i => S.IslandOrientation = (IslandOrientation)i)),
+            Card(MaterialIconKind.Magnet, "Position", "Free: stays exactly where you drop it. Snap to edge or corner: glides to the nearest one when you let go",
+                Choice(new[] { "Free position", "Snap to edge", "Snap to corner" }, (int)S.IslandSnap, i => { S.IslandSnap = (IslandSnap)i; Dispatcher.UIThread.Post(() => Bar(b => b.SettleIsland(true))); })),
+            Card(MaterialIconKind.CrosshairsGps, "Reset position", "Put the island back at the bottom centre of the screen",
+                U.Btn("Reset", () => { S.IslandX = 0.5; S.IslandY = 0.9; S.IslandIconX = S.IslandIconY = -1; Apply(); })),
+            Header("Hide / Unhide (transparency only)"),
+            Card(MaterialIconKind.EyeOffOutline, "Hide", "On: the island (or the minimized square) is nearly invisible but still clickable. It keeps its size, shape and place. Off: Unhide",
+                hide),
+            Card(MaterialIconKind.Autorenew, "Automatic transparency", "Rest the pointer on a hidden island to see it for a while; it fades again after the pointer leaves. Off: it stays faint until you Unhide",
+                Switch(S.IslandAutoTransparency, v => S.IslandAutoTransparency = v)),
+            Card(MaterialIconKind.Opacity, "Transparency level (% visible)", "How visible the hidden island is (at least 5%, so you can always find it)",
+                Number(S.IslandHiddenOpacity, 5, 60, v => S.IslandHiddenOpacity = v, 2)),
+            Card(MaterialIconKind.TimerOutline, "Show after hovering (seconds)", "2 to 10 seconds. Rest the pointer on the hidden island (or square) this long to see it; on a hidden square the Maximize button then appears. Clicking shows it at once too",
+                Number(S.IslandRevealSeconds, 2, 10, v => S.IslandRevealSeconds = v)),
+            Card(MaterialIconKind.TimerSandEmpty, "Fade again after leaving (seconds)", "2 to 10 seconds after the pointer leaves",
+                Number(S.IslandFadeSeconds, 2, 10, v => S.IslandFadeSeconds = v)),
+            Header("Minimize / Maximize (size only)"),
+            Card(MaterialIconKind.WindowMinimize, "Minimize", "Collapse the island into a small square with a grid icon. Point at the square and click Maximize to bring the island back; drag it to move it. Doesn't change Hide",
+                mini),
+            Card(MaterialIconKind.TimerCogOutline, "Minimize automatically", "Collapse to the square when you haven't touched the island for a while",
+                Switch(S.IslandAutoMinimize, v => S.IslandAutoMinimize = v)),
+            Card(MaterialIconKind.Timer, "Minimize after (minutes)", "",
+                Number(S.IslandAutoMinimizeMinutes, 1, 120, v => S.IslandAutoMinimizeMinutes = v)));
+    }
+
+    Control ToolsPage()
+    {
+        var list = U.Col(6);
+        var sills = (App.Bar?.Sills ?? Sill.CreateAll()).ToDictionary(x => x.Id);
+        void Render()
+        {
+            list.Children.Clear();
+            // turned-off tools stay listed, under their own heading, so they're easy to find and turn back on
+            var ordered = S.EnabledSills.Concat(LedgeSettings.AllSills.Except(S.EnabledSills)).ToList();
+            var offHeaderAdded = false;
+            foreach (var id in ordered)
+            {
+                if (!sills.TryGetValue(id, out var sill)) continue;
+                var enabled = S.EnabledSills.Contains(id);
+                if (!enabled && !offHeaderAdded) { offHeaderAdded = true; list.Children.Add(Header("Turned off (switch on to bring back)")); }
+                var sw = new ToggleSwitch { IsChecked = enabled, OnContent = "Enabled", OffContent = "Disabled", MinWidth = 0 };
+                sw.IsCheckedChanged += (_, _) => U.Safe(() =>
+                {
+                    if (sw.IsChecked == true && !S.EnabledSills.Contains(id))
+                    {
+                        // put it back where it was in the default order, and keep it on the bar so it visibly comes back
+                        var pos = Array.IndexOf(LedgeSettings.AllSills, id);
+                        var before = LedgeSettings.AllSills.Take(pos).LastOrDefault(S.EnabledSills.Contains);
+                        S.EnabledSills.Insert(before == null ? 0 : S.EnabledSills.IndexOf(before) + 1, id);
+                        if (!S.PinnedSills.Contains(id)) S.PinnedSills.Add(id);
+                    }
+                    if (sw.IsChecked != true) S.EnabledSills.Remove(id);
+                    Apply(); Render();
+                });
+                void Move(int delta)
+                {
+                    var i = S.EnabledSills.IndexOf(id);
+                    var j = i + delta;
+                    if (i < 0 || j < 0 || j >= S.EnabledSills.Count) return;
+                    S.EnabledSills.RemoveAt(i); S.EnabledSills.Insert(j, id);
+                    Apply(); Render();
+                }
+                var kept = S.PinnedSills.Contains(id);
+                var controls = U.Row(2,
+                    U.IconButton(kept ? MaterialIconKind.Pin : MaterialIconKind.PinOutline, kept ? "Kept on the bar (click to show only while in use)" : "Keep on the bar", () =>
+                    {
+                        if (!S.PinnedSills.Remove(id)) S.PinnedSills.Add(id);
+                        Apply(); Render();
+                    }, 16),
+                    U.IconButton(MaterialIconKind.ChevronUp, "Move left / up", () => Move(-1), 16),
+                    U.IconButton(MaterialIconKind.ChevronDown, "Move right / down", () => Move(1), 16),
+                    sw);
+                // only the pin and move buttons wait for the tool to be on; the switch itself must always work
+                // (ToggleSwitch is a Button too, so it is excluded explicitly; that was the "can't turn it back on" bug)
+                foreach (var b in controls.Children.OfType<Button>().Where(b => b is not ToggleSwitch)) b.IsEnabled = enabled;
+                list.Children.Add(Card(sill.Icon, sill.Title, sill.Description, controls));
+            }
+        }
+        Render();
+        var reset = U.Btn("Reset order", () =>
+        {
+            S.EnabledSills = LedgeSettings.AllSills.Where(S.EnabledSills.Contains).ToList();
+            Apply(); Render();
+        });
+        reset.HorizontalAlignment = HorizontalAlignment.Left;
+        return U.Col(6, reset, list);
+    }
+
+    Control ClipboardPage() => U.Col(6,
+        Header("General"),
+        Card(MaterialIconKind.FormatListBulleted, "Compact mode", "Display all clipboard items in a single popup instead of individual items on the bar",
+            Switch(S.ClipboardCompact, v => S.ClipboardCompact = v)),
+        Card(MaterialIconKind.Pound, "Maximum number of items", "How many items should be kept in the clipboard history",
+            Number(S.ClipboardLimit, 10, 1000, v => S.ClipboardLimit = v, 10)),
+        Card(MaterialIconKind.DockBottom, "Items on the bar", "Most recent items shown right on the bar. Click one to paste it",
+            Number(S.ClipboardItemsOnBar, 0, 20, v => S.ClipboardItemsOnBar = v)),
+        Card(MaterialIconKind.EyeOffOutline, "Hide passwords", "Mask items that look like passwords and skip items password managers mark as private",
+            Switch(S.HideSensitiveClips, v => S.HideSensitiveClips = v)),
+        Card(MaterialIconKind.CogOutline, "Open Windows clipboard settings", "",
+            U.IconButton(MaterialIconKind.OpenInNew, "Open", () => AppHost.Platform.Open("ms-settings:clipboard"), 16)));
+
+    /// <summary>Rejects a shortcut used twice inside Ledge; warns (but allows) one that other apps commonly use.</summary>
+    static string CheckDeckHotkey(string name, string v, Func<LedgeSettings, string> self)
+    {
+        v = CheckHotkey(v, true);
+        if (v.Length == 0) return v;
+        var others = new (string Name, string Hotkey)[]
+        {
+            ("Show or hide the bar", S.ToggleHotkey), ("Open clipboard history", S.ClipboardHotkey),
+            ("Start/stop collecting", S.DeckToggleHotkey), ("Open Copy Deck", S.DeckOpenHotkey), ("Paste entire deck", S.DeckPasteAllHotkey),
+            ("Paste next item", S.DeckPasteNextHotkey), ("New deck", S.DeckNewHotkey), ("Switch deck", S.DeckSwitchHotkey),
+        }.Where(o => o.Name != name);
+        var n = HotkeyConflicts.Normalize(v);
+        foreach (var o in others)
+            if (!string.IsNullOrWhiteSpace(o.Hotkey) && HotkeyConflicts.Normalize(o.Hotkey).Equals(n, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"{n} is already used for “{o.Name}”.");
+        if (HotkeyConflicts.CommonUse(v) is { } use)
+            Toast.Show($"Heads up: {n} is commonly used for {use}. Ledge will take it over in every app while it runs.", error: true, seconds: 7);
+        return v;
+    }
+
+    Control DeckPage()
+    {
+        var store = CopyDeckService.Store;
+        string Mb(long b) => b < 1024 * 1024 ? $"{b / 1024.0:0} KB" : $"{b / 1024.0 / 1024:0.0} MB";
+        var usage = U.Caption("");
+        void ShowUsage()
+        {
+            var used = store.StorageBytes();
+            var items = store.Decks.Sum(d => d.Items.Count);
+            usage.Text = $"{store.Decks.Count} deck{(store.Decks.Count == 1 ? "" : "s")}, {items} item{(items == 1 ? "" : "s")}, {Mb(used)} of {S.DeckMaxStorageMb} MB used." +
+                         (store.StorageNearlyFull ? " Storage is nearly full: clear decks you no longer need." : "");
+            if (store.StorageNearlyFull) usage.Foreground = new SolidColorBrush(Color.Parse("#D13438")); else usage.ClearValue(TextBlock.ForegroundProperty);
+        }
+        ShowUsage();
+
+        var deckNames = new[] { "None (use the last deck)" }.Concat(store.Decks.Select(d => d.Name)).ToArray();
+        var defaultIndex = store.DefaultId == null ? 0 : store.Decks.ToList().FindIndex(d => d.Id == store.DefaultId) + 1;
+
+        Button deleteAll = null!;
+        var armed = false;
+        deleteAll = U.Btn("Delete all decks", () =>
+        {
+            if (S.DeckConfirmDelete && !armed) { armed = true; ((deleteAll.Content as StackPanel)?.Children.OfType<TextBlock>().First())!.Text = "Click again to delete everything"; return; }
+            store.DeleteAll(); Toast.Show("All decks deleted"); Navigate("deck");
+        }, MaterialIconKind.DeleteForeverOutline);
+
+        Control Hotkey(string name, string desc, string value, Action<string> set, string placeholder) =>
+            Card(MaterialIconKind.KeyboardOutline, name, desc, Field(placeholder, value, v => set(CheckDeckHotkey(name, v, _ => value)), hotkeys: true, width: 190));
+
+        return U.Col(6,
+            U.Caption("Copy Deck collects several copies into a deck while collection is on, then pastes them in order. It never changes what Ctrl+C or Ctrl+V do, and nothing leaves your computer."),
+            Header("General"),
+            Card(MaterialIconKind.CardsOutline, "Copy Deck", "Show Copy Deck on the bar and turn on its shortcuts",
+                Switch(S.DeckEnabled, v => S.DeckEnabled = v, hotkeys: true)),
+            Card(MaterialIconKind.PlayCircleOutline, "Collection when Ledge starts", "Whether new copies are collected right after Ledge starts",
+                Choice(new[] { "Off", "On", "Remember last state" }, (int)S.DeckStartup, i => S.DeckStartup = (DeckStartup)i)),
+            Card(MaterialIconKind.StarOutline, "Default deck", "Selected when Ledge starts, and after the current deck is deleted",
+                Choice(deckNames, Math.Max(0, defaultIndex), i => store.SetDefault(i == 0 ? null : store.Decks[i - 1].Id))),
+            Card(MaterialIconKind.ContentSaveOutline, "Auto-save", "Save decks after every change. When off, decks are saved when Ledge exits",
+                Switch(S.DeckAutoSave, v => S.DeckAutoSave = v)),
+            Card(MaterialIconKind.Pound, "Maximum items per deck", "Copies beyond this are not added, and you get a notice",
+                Number(S.DeckMaxItems, 5, 1000, v => S.DeckMaxItems = v, 5)),
+            Header("What to collect"),
+            Card(MaterialIconKind.FormatText, "Text", "Plain and formatted text (formatting is kept when the target app supports it)",
+                Switch(S.DeckCollectText, v => S.DeckCollectText = v)),
+            Card(MaterialIconKind.ImageOutline, "Images", "Screenshots and copied pictures, up to 25 MB each",
+                Switch(S.DeckCollectImages, v => S.DeckCollectImages = v)),
+            Card(MaterialIconKind.Link, "Links", "Web addresses",
+                Switch(S.DeckCollectLinks, v => S.DeckCollectLinks = v)),
+            Card(MaterialIconKind.FileMultipleOutline, "Files", "Files and folders copied in File Explorer (the deck stores their paths, not copies)",
+                Switch(S.DeckCollectFiles, v => S.DeckCollectFiles = v)),
+            Header("Pasting"),
+            Card(MaterialIconKind.KeyboardReturn, "New line between items", "Press Enter between pasted items so each lands on its own line",
+                Switch(S.DeckEnterBetween, v => S.DeckEnterBetween = v)),
+            Card(MaterialIconKind.TimerSandEmpty, "Delay between items (ms)", "Raise this if a slow app misses items during Paste Entire Deck",
+                Number(S.DeckPasteDelayMs, 100, 3000, v => S.DeckPasteDelayMs = v, 50)),
+            Card(MaterialIconKind.DeleteSweepOutline, "Clear deck after a successful paste", "Only when every item was pasted",
+                Switch(S.DeckClearAfterPaste, v => S.DeckClearAfterPaste = v)),
+            Card(MaterialIconKind.AlertOutline, "Confirm before delete or clear", "Ask before removing a deck or all its items",
+                Switch(S.DeckConfirmDelete, v => S.DeckConfirmDelete = v)),
+            Header("Shortcuts"),
+            U.Caption("Defaults use Ctrl+Alt+Shift because Ctrl+Shift+C, D and V are already used by browsers, Office and terminals. Leave a box empty to turn that shortcut off."),
+            Hotkey("Start/stop collecting", "Turn collection on or off", S.DeckToggleHotkey, v => S.DeckToggleHotkey = v, "Ctrl+Alt+Shift+C"),
+            Hotkey("Open Copy Deck", "Open the deck popup", S.DeckOpenHotkey, v => S.DeckOpenHotkey = v, "Ctrl+Alt+Shift+D"),
+            Hotkey("Paste entire deck", "Paste every item into the app in front. Press again to stop", S.DeckPasteAllHotkey, v => S.DeckPasteAllHotkey = v, "Ctrl+Alt+Shift+V"),
+            Hotkey("Paste next item", "Paste one item and move to the next (for apps that miss items)", S.DeckPasteNextHotkey, v => S.DeckPasteNextHotkey = v, "Ctrl+Alt+Shift+P"),
+            Hotkey("New deck", "Create a deck and make it current", S.DeckNewHotkey, v => S.DeckNewHotkey = v, "Ctrl+Alt+Shift+N"),
+            Hotkey("Switch deck", "Make the next deck current", S.DeckSwitchHotkey, v => S.DeckSwitchHotkey = v, "Ctrl+Alt+Shift+Right"),
+            Header("Storage"),
+            Card(MaterialIconKind.Harddisk, "Storage limit (MB)", "Images stop being added above this. You get a warning at 80%",
+                Number(S.DeckMaxStorageMb, 50, 10000, v => S.DeckMaxStorageMb = v, 50)),
+            usage,
+            U.Wrap(
+                U.Btn("Clean up", () => { var n = store.CleanOrphans(); ShowUsage(); Toast.Show(n == 0 ? "Nothing to clean up" : $"Removed {n} unused image file{(n == 1 ? "" : "s")}"); }, MaterialIconKind.Broom),
+                U.Btn("Open folder", () => AppHost.Platform.Open(store.ImageDir), MaterialIconKind.FolderOpenOutline),
+                deleteAll),
+            U.Caption("Decks are saved in decks.json, and images as separate PNG files in the decks folder next to it, in Ledge's data folder."));
+    }
+
+    Control SelectionPage() => U.Col(6,
+        Card(MaterialIconKind.FormatTextVariant, "Actions for selected text", "Conversions, link, color, JSON and text actions for whatever you select in any app. Password fields are ignored",
+            Switch(S.SelectionActions, v => S.SelectionActions = v)));
+
+    Control AiPage()
+    {
+        var key = U.Input(string.IsNullOrEmpty(S.AiApiKeyProtected) ? "Paste your API key" : "Saved. Paste a new key to replace it.");
+        key.PasswordChar = '•';
+        key.Width = 260;
+        key.LostFocus += (_, _) => U.Safe(() => { if (!string.IsNullOrWhiteSpace(key.Text)) { AppHost.AiKey = key.Text; key.Text = ""; Apply(); Toast.Show("Key saved"); } });
+        return U.Col(6,
+            U.Caption("Text tools can call any OpenAI-compatible chat API with your own key. Nothing is sent unless you run an AI action. The key is encrypted for your Windows account."),
+            Card(MaterialIconKind.Web, "Endpoint", "Chat completions address", Field("https://api.openai.com/v1/chat/completions", S.AiEndpoint, v => { if (v.Length > 0) S.AiEndpoint = v; }, width: 320)),
+            Card(MaterialIconKind.Brain, "Model", "Model name your provider expects", Field("gpt-4o-mini", S.AiModel, v => { if (v.Length > 0) S.AiModel = v; })),
+            Card(MaterialIconKind.KeyOutline, "API key", string.IsNullOrEmpty(S.AiApiKeyProtected) ? "No key saved" : "A key is saved", key),
+            Card(MaterialIconKind.KeyRemove, "Remove key", "Forget the saved key",
+                U.Btn("Remove", () => { S.AiApiKeyProtected = ""; Apply(); Toast.Show("Key removed"); Navigate("ai"); })));
+    }
+
+    Control CurrencyPage()
+    {
+        var list = U.Col(6);
+        var input = U.Input("Currency code, e.g. INR");
+        input.Width = 200;
+        void Render()
+        {
+            list.Children.Clear();
+            foreach (var code in S.FavoriteCurrencies.ToList())
+            {
+                var c = code;
+                list.Children.Add(Card(MaterialIconKind.CashMultiple, CurrencyName(c), c.ToUpperInvariant(),
+                    U.IconButton(MaterialIconKind.DeleteOutline, "Remove", () => { S.FavoriteCurrencies.Remove(c); Apply(); Render(); }, 16)));
+            }
+        }
+        void Add()
+        {
+            var v = (input.Text ?? "").Trim().ToLowerInvariant();
+            if (v.Length != 3 || !v.All(char.IsLetter)) throw new FormatException("Type a 3-letter currency code, like INR or GBP.");
+            if (!S.FavoriteCurrencies.Contains(v)) S.FavoriteCurrencies.Add(v);
+            input.Text = "";
+            Apply(); Render();
+        }
+        input.KeyDown += (_, e) => { if (e.Key == Avalonia.Input.Key.Enter) U.Safe(Add); };
+        Render();
+        return U.Col(6, Header("Favorite currencies"), U.Row(8, input, U.Btn("Add", Add, MaterialIconKind.Plus)), list);
+    }
+
+    static string CurrencyName(string code) => code.ToLowerInvariant() switch
+    {
+        "usd" => "US Dollar", "eur" => "Euro", "gbp" => "British Pound", "inr" => "Indian Rupee", "jpy" => "Japanese Yen", "cny" => "Chinese Yuan",
+        "aud" => "Australian Dollar", "cad" => "Canadian Dollar", "chf" => "Swiss Franc", "aed" => "UAE Dirham", "sgd" => "Singapore Dollar",
+        "sar" => "Saudi Riyal", "krw" => "South Korean Won", "brl" => "Brazilian Real", "rub" => "Russian Ruble", "zar" => "South African Rand",
+        "btc" => "Bitcoin", _ => code.ToUpperInvariant(),
+    };
+
+    Control MediaPage() => U.Col(6,
+        Header("General"),
+        Card(MaterialIconKind.ImageOutline, "Show the media name and thumbnail", "",
+            Switch(S.ShowMediaTitle, v => S.ShowMediaTitle = v)));
+
+    Control RemindersPage() => U.Col(6,
+        Header("General"),
+        Card(MaterialIconKind.MessageAlertOutline, "Notification mode",
+            "Choose how reminders appear.\n• A popup is small and blends into your workflow.\n• Full-screen notifications take over the display, so they are impossible to overlook, even in Focus mode.",
+            new ToggleSwitch
+            {
+                IsChecked = S.ReminderStyle == ReminderStyle.FullScreen, OnContent = "Full-screen notification", OffContent = "Popup notification", MinWidth = 0,
+            }.Also(t => t.IsCheckedChanged += (_, _) => U.Safe(() => { S.ReminderStyle = t.IsChecked == true ? ReminderStyle.FullScreen : ReminderStyle.Popup; Apply(); }))));
+
+    Control FocusPage() => U.Col(6,
+        Card(MaterialIconKind.TimerOutline, "Focus (minutes)", "", Number(S.PomodoroWorkMinutes, 1, 180, v => S.PomodoroWorkMinutes = v)),
+        Card(MaterialIconKind.Coffee, "Short break (minutes)", "", Number(S.PomodoroShortBreakMinutes, 1, 60, v => S.PomodoroShortBreakMinutes = v)),
+        Card(MaterialIconKind.Sofa, "Long break (minutes)", "", Number(S.PomodoroLongBreakMinutes, 1, 120, v => S.PomodoroLongBreakMinutes = v)),
+        Card(MaterialIconKind.Repeat, "Rounds before a long break", "", Number(S.PomodoroRoundsBeforeLongBreak, 1, 12, v => S.PomodoroRoundsBeforeLongBreak = v)));
+
+    Control ClockPage() => U.Col(6,
+        Card(MaterialIconKind.ClockOutline, "24-hour clock", "", Switch(S.Use24HourClock, v => S.Use24HourClock = v)),
+        Card(MaterialIconKind.TimerSand, "Show seconds", "", Switch(S.ShowSeconds, v => S.ShowSeconds = v)),
+        Card(MaterialIconKind.CalendarToday, "Show the date on the bar", "", Switch(S.ShowDate, v => S.ShowDate = v)),
+        Card(MaterialIconKind.CalendarWeek, "Week starts on Monday", "", Switch(S.WeekStartsMonday, v => S.WeekStartsMonday = v)));
+
+    Control PerfPage() => U.Col(6,
+        Card(MaterialIconKind.Cpu64Bit, "CPU on the bar", "", Switch(S.ShowCpu, v => S.ShowCpu = v)),
+        Card(MaterialIconKind.Memory, "Memory on the bar", "", Switch(S.ShowRam, v => S.ShowRam = v)),
+        Card(MaterialIconKind.ChartLine, "GPU on the bar", "", Switch(S.ShowGpu, v => S.ShowGpu = v)));
+
+    Control AboutPage() => U.Col(6,
+        Card(MaterialIconKind.InformationOutline, "Ledge " + AppHost.Version, "A dockable command bar for Windows", null),
+        Header("What's new"),
+        U.Text("1.5 • Smart bar: tools you use come to the front, with a line showing the time left, then go back to All tools. Copied items stay on the bar for a set time in a strip you scroll sideways. Cleaner popups with actions on hover, a compact header and Fluent styling. Every timer is in Personalization › Smart bar.\n1.4 • Copy Deck: collect several copies and paste them all in order."),
+        U.Text("• Settings rebuilt with a sidebar and cards that apply instantly.\n• Thin bar that sits on the taskbar, with clipboard items as chips, an all-tools button and a More (…) menu.\n• Backdrop and corner styles, centered tools, compact clipboard mode, favourite currencies list.\n• Win+Ctrl+[Num] keyboard navigation and screenshot & recording protection."),
+        Header("About"),
+        U.Caption("Ledge is an independent, original app. It is not affiliated with, endorsed by, or derived from the code of WindowSill or Veler, LLC."),
+        Card(MaterialIconKind.FolderOutline, "Data folder", AppPaths.DataDir, U.Btn("Open", () => AppHost.Platform.Open(AppPaths.DataDir))),
+        Card(MaterialIconKind.TextBoxOutline, "Log file", Log.PathName, U.Btn("Open", () => AppHost.Platform.Open(Log.PathName))),
+        Card(MaterialIconKind.Laptop, "Platform", AppHost.Platform.Name, null),
+        U.Caption("Open-source components: Avalonia (MIT), Material Design Icons (Apache 2.0), QRCoder (MIT), SkiaSharp (MIT), PDFsharp (MIT). Currency rates: fawazahmed0/exchange-api (CC0). Short links: is.gd."));
+}
