@@ -7,7 +7,17 @@ namespace Ledge.App;
 /// <summary>Shared services for the whole app (one instance per process).</summary>
 public static class AppHost
 {
-    public static string Version => typeof(AppHost).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
+    /// <summary>Full version, with the UI suffix when there is one (e.g. 2.6.0_UI1). App/feature changes bump the number,
+    /// UI-only changes bump the _UI suffix.</summary>
+    public static string Version
+    {
+        get
+        {
+            var info = (Attribute.GetCustomAttribute(typeof(AppHost).Assembly, typeof(System.Reflection.AssemblyInformationalVersionAttribute)) as System.Reflection.AssemblyInformationalVersionAttribute)?.InformationalVersion;
+            if (!string.IsNullOrEmpty(info)) return info.Split('+')[0];
+            return typeof(AppHost).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
+        }
+    }
 
     public static LedgeSettings Settings { get; private set; } = new();
     public static IPlatform Platform { get; private set; } = null!;
@@ -162,6 +172,7 @@ public static class AppHost
         CopyDeckService.ApplySettings();
         Activity.Window = TimeSpan.FromMinutes(Settings.ActiveToolMinutes);
         try { Platform.SetAutoStart(Settings.StartWithWindows); } catch (Exception ex) { Log.Error("autostart", ex); }
+        Ui.Win11.ApplyAccent();
         SettingsChanged?.Invoke();
     }
 

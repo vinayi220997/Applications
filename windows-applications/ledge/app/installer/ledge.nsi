@@ -24,10 +24,13 @@ InstallDirRegKey HKCU "Software\Ledge" "InstallDir"
 RequestExecutionLevel user
 BrandingText "Ledge ${VERSION}"
 
-VIProductVersion "${VERSION}.0"
+!ifndef NUMBER
+  !define NUMBER "${VERSION}"
+!endif
+VIProductVersion "${NUMBER}.0"
 VIAddVersionKey "ProductName" "Ledge"
 VIAddVersionKey "FileDescription" "Ledge installer"
-VIAddVersionKey "FileVersion" "${VERSION}"
+VIAddVersionKey "FileVersion" "${NUMBER}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "Ledge contributors"
 

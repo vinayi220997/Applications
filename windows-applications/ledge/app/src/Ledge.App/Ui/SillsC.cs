@@ -382,7 +382,7 @@ public sealed class CalendarSill : Sill
                 grid.Children.Add(new Border
                 {
                     Width = 36, Height = 30, CornerRadius = new CornerRadius(15),
-                    Background = today ? new SolidColorBrush(Color.Parse("#3B82F6")) : Brushes.Transparent,
+                    Background = today ? new SolidColorBrush(Win11.Accent) : Brushes.Transparent,
                     Child = label,
                 });
             }

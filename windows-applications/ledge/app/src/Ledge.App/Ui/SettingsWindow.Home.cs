@@ -69,7 +69,7 @@ public sealed partial class SettingsWindow
                     sw.IsCheckedChanged += (_, _) => U.Safe(() => { BarWindow.SetToolEnabled(s.Id, sw.IsChecked == true); Render(); });
                 }));
             body.Children.Add(actions);
-            return new Border { Background = CardBackground(on ? (byte)0x16 : (byte)0x0A), CornerRadius = new CornerRadius(8), Padding = new Thickness(12), Margin = new Thickness(0, 0, 8, 8), Width = 262, Child = body, Opacity = on ? 1 : 0.8, Tag = s.Id };
+            return new Border { Classes = { "settingscard" }, CornerRadius = new CornerRadius(8), Padding = new Thickness(12), Margin = new Thickness(0, 0, 8, 8), Width = 262, Child = body, Opacity = on ? 1 : 0.8, Tag = s.Id };
         }
 
         void Render()
@@ -99,7 +99,7 @@ public sealed partial class SettingsWindow
         var inFront = sills.Count(s => AppHost.Activity.IsActive(s.Id));
         Control Stat(MaterialIconKind icon, string value, string label) => new Border
         {
-            Background = CardBackground(0x14), CornerRadius = new CornerRadius(8), Padding = new Thickness(14, 10), Margin = new Thickness(0, 0, 8, 8), MinWidth = 150,
+            Classes = { "settingscard" }, CornerRadius = new CornerRadius(8), Padding = new Thickness(14, 10), Margin = new Thickness(0, 0, 8, 8), MinWidth = 150,
             Child = U.Row(10, U.Icon(icon, 22), U.Col(0, new TextBlock { Text = value, FontSize = 18, FontWeight = FontWeight.SemiBold }, new TextBlock { Text = label, FontSize = 12, Opacity = 0.7 })),
         };
         var stats = U.Wrap(

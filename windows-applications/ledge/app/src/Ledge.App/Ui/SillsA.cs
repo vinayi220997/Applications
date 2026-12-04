@@ -169,7 +169,9 @@ public sealed class ClipboardSill : Sill
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         var recentTitle = new TextBlock { FontSize = 12, FontWeight = FontWeight.SemiBold, Opacity = 0.75 };
         var olderTitle = new TextBlock { Text = "Earlier", FontSize = 12, FontWeight = FontWeight.SemiBold, Opacity = 0.75 };
-        var list = new StackPanel { Spacing = 2 };
+        // UI1: the "Earlier" list is virtualized: only the rows on screen are built, so long histories (up to 1000) open fast
+        var list = new ItemsControl { ItemsPanel = new Avalonia.Controls.Templates.FuncTemplate<Panel?>(() => new VirtualizingStackPanel()) };
+        var listScroll = new ScrollViewer { Content = list, MaxHeight = 380, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Padding = new Thickness(0, 0, 10, 0) };
         var revealed = new HashSet<string>();
         var count = U.Caption("");
         var chipsRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
@@ -225,6 +227,26 @@ public sealed class ClipboardSill : Sill
             return row;
         }
 
+        Control OlderRow(ClipItem item)
+        {
+            var mask = AppHost.Settings.HideSensitiveClips && !revealed.Contains(item.Id);
+            var acts = Actions(item, mask, Render);
+            var row = new DockPanel();
+            DockPanel.SetDock(acts, Avalonia.Controls.Dock.Right);
+            row.Children.Add(acts);
+            var icon = U.Icon(KindIcon(item.Kind), 14);
+            icon.Margin = new Thickness(0, 0, 8, 0);
+            DockPanel.SetDock(icon, Avalonia.Controls.Dock.Left);
+            row.Children.Add(icon);
+            row.Children.Add(Preview(item, mask, 36, 1, 120));
+            var line = new Border { Child = row, Padding = new Thickness(8, 4), Margin = new Thickness(0, 0, 0, 2), CornerRadius = new CornerRadius(6), Classes = { "card" }, Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand) };
+            ToolTip.SetTip(line, $"Copied {Ago(item.Copied)}. Click to paste, right-click for more.");
+            line.PointerReleased += (_, e) => { if (e.InitialPressMouseButton == Avalonia.Input.MouseButton.Left && !(e.Source is Visual v && v.FindAncestorOfType<Button>() != null)) _ = Paste(item); };
+            line.ContextMenu = ItemMenu(item, Render);
+            Motion.RevealOnHover(line, acts);
+            return line;
+        }
+
         void Render()
         {
             var items = h.Search(search.Text).Where(i => Matches(i, filter)).ToList();
@@ -233,7 +255,7 @@ public sealed class ClipboardSill : Sill
             var recent = string.IsNullOrEmpty(search.Text) && filter == "All"
                 ? SmartLayout.RecentClips(items, DateTime.Now, mins, 12)
                 : items.Take(12).ToList();
-            var older = items.Except(recent).Take(200).ToList();
+            var older = items.Except(recent).ToList();
 
             recentRow.Children.Clear();
             recentTitle.Text = string.IsNullOrEmpty(search.Text) && filter == "All" ? (mins > 0 ? $"Recent · last {mins} min" : "Recent") : "Matches";
@@ -257,27 +279,10 @@ public sealed class ClipboardSill : Sill
             if (recent.Count == 0)
                 recentRow.Children.Add(U.Caption(h.Items.Count == 0 ? "Nothing copied yet. Copy something in any app and it shows up here." : mins > 0 && filter == "All" && string.IsNullOrEmpty(search.Text) ? $"Nothing copied in the last {mins} minutes." : "No matches."));
 
-            list.Children.Clear();
             olderTitle.IsVisible = older.Count > 0;
-            foreach (var item in older)
-            {
-                var mask = AppHost.Settings.HideSensitiveClips && !revealed.Contains(item.Id);
-                var acts = Actions(item, mask, Render);
-                var row = new DockPanel();
-                DockPanel.SetDock(acts, Avalonia.Controls.Dock.Right);
-                row.Children.Add(acts);
-                var icon = U.Icon(KindIcon(item.Kind), 14);
-                icon.Margin = new Thickness(0, 0, 8, 0);
-                DockPanel.SetDock(icon, Avalonia.Controls.Dock.Left);
-                row.Children.Add(icon);
-                row.Children.Add(Preview(item, mask, 36, 1, 120));
-                var line = new Border { Child = row, Padding = new Thickness(8, 4), CornerRadius = new CornerRadius(6), Classes = { "card" }, Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand) };
-                ToolTip.SetTip(line, $"Copied {Ago(item.Copied)}. Click to paste, right-click for more.");
-                line.PointerReleased += (_, e) => { if (e.InitialPressMouseButton == Avalonia.Input.MouseButton.Left && !(e.Source is Visual v && v.FindAncestorOfType<Button>() != null)) _ = Paste(item); };
-                line.ContextMenu = ItemMenu(item, Render);
-                Motion.RevealOnHover(line, acts);
-                list.Children.Add(line);
-            }
+            listScroll.IsVisible = older.Count > 0;
+            list.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<ClipItem>((item, _) => item == null ? new Panel() : OlderRow(item), supportsRecycling: false);
+            list.ItemsSource = older;
 
             chipsRow.Children.Clear();
             foreach (var f in Filters)
@@ -310,7 +315,7 @@ public sealed class ClipboardSill : Sill
         top.Children.Add(more);
         top.Children.Add(search);
         var chipsScroll = new ScrollViewer { Content = chipsRow, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
-        return U.WhileAttached(U.Col(8, top, chipsScroll, recentTitle, recentScroll, olderTitle, list, count),
+        return U.WhileAttached(U.Col(8, top, chipsScroll, recentTitle, recentScroll, olderTitle, listScroll, count),
             () => h.Changed += OnChanged, () => h.Changed -= OnChanged);
         void OnChanged() => Avalonia.Threading.Dispatcher.UIThread.Post(Render);
     }
@@ -515,7 +520,7 @@ public sealed class LauncherSill : Sill
             foreach (var name in GroupIcons)
             {
                 var on = name == current;
-                var b = new Button { Content = U.Icon(IconOf(name, MaterialIconKind.Folder), 18), Padding = new Thickness(5), Background = on ? new SolidColorBrush(Color.Parse("#550078D4")) : Brushes.Transparent, BorderThickness = new Thickness(on ? 1 : 0), BorderBrush = new SolidColorBrush(Color.Parse("#FF0078D4")) };
+                var b = new Button { Content = U.Icon(IconOf(name, MaterialIconKind.Folder), 18), Padding = new Thickness(5), Background = on ? new SolidColorBrush(Color.FromArgb(0x55, Win11.Accent.R, Win11.Accent.G, Win11.Accent.B)) : Brushes.Transparent, BorderThickness = new Thickness(on ? 1 : 0), BorderBrush = new SolidColorBrush(Win11.Accent) };
                 ToolTip.SetTip(b, name);
                 var n = name;
                 b.Click += (_, _) => { set(n); Render(); };
