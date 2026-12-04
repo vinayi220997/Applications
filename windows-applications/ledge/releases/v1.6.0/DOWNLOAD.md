@@ -1,11 +1,11 @@
 # Download Ledge 1.6.0
 
-The Windows files for this version are attached to the GitHub Release **[ledge-v1.6.0](https://github.com/vinayi220997/Applications/releases/tag/ledge-v1.6.0)**. They are not stored in the repository itself.
+Both Windows files for this version are in this folder. Click a file name, then **Download raw file** (or the ⬇ button) on GitHub.
 
-| File | Size | Direct link |
+| Type | Size | File |
 |---|---|---|
-| Installer | 45.7 MB | [Ledge-Setup-1.6.0.exe](https://github.com/vinayi220997/Applications/releases/download/ledge-v1.6.0/Ledge-Setup-1.6.0.exe) |
-| Portable (no install) | 52.0 MB | [Ledge-1.6.0-portable.exe](https://github.com/vinayi220997/Applications/releases/download/ledge-v1.6.0/Ledge-1.6.0-portable.exe) |
+| Installer | 45.7 MB | [Ledge-Setup-1.6.0.exe](Ledge-Setup-1.6.0.exe) |
+| Portable (no install) | 52.0 MB | [Ledge-1.6.0-portable.exe](Ledge-1.6.0-portable.exe) |
 
 Check the download against [`SHA256SUMS.txt`](SHA256SUMS.txt):
 

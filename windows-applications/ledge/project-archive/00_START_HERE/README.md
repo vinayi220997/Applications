@@ -15,7 +15,7 @@ This archive holds everything about how Ledge was planned and built, so work can
 1. Start from [`../../app`](../../app) (the newest source).
 2. Read the newest entries in `02_VERSIONS_AND_HISTORY/PROGRESS_LOG.md` for open items and known limits.
 3. Build with `./build.sh <next version> <output folder>` (see the main [`README.md`](../../README.md)).
-4. Add a `releases/vX.Y.Z/` folder (README, DOWNLOAD.md, SHA256SUMS.txt, test-results), attach the two exe files to a GitHub Release tagged `ledge-vX.Y.Z`, and update `CHANGELOG.md`, `VERSION_HISTORY.md` and `releases/RELEASES_ALL_VERSIONS.md`.
+4. Add a `releases/vX.Y.Z/` folder with both exe files, README, DOWNLOAD.md, SHA256SUMS.txt and test-results, and update `CHANGELOG.md`, `VERSION_HISTORY.md` and `releases/RELEASES_ALL_VERSIONS.md`.
 
 ## Rules kept throughout
 

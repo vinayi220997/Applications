@@ -4,7 +4,7 @@ Ledge runs on **Windows 10 and Windows 11 (64-bit)**. Both downloads are self-co
 
 ## 1. Download
 
-Pick a version in [`releases/RELEASES_ALL_VERSIONS.md`](releases/RELEASES_ALL_VERSIONS.md) (the newest is at the top), or go straight to the [GitHub Releases page](https://github.com/vinayi220997/Applications/releases). Each version has two files:
+Pick a version in [`releases/RELEASES_ALL_VERSIONS.md`](releases/RELEASES_ALL_VERSIONS.md) (the newest is at the top). Each version has two files:
 
 | File | Use it when |
 |---|---|

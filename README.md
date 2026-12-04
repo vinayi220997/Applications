@@ -14,7 +14,7 @@ Windows installers (`VectorforgeSetup.exe`) and portable builds are published on
 
 Job Radar installers for every version are in [`web-applications/job-radar/installers`](web-applications/job-radar/installers).
 
-Ledge installers and portable builds for every version are on the [Releases](../../releases) page (tags such as `ledge-v2.6.0`); the index with direct links is [`windows-applications/ledge/releases/RELEASES_ALL_VERSIONS.md`](windows-applications/ledge/releases/RELEASES_ALL_VERSIONS.md).
+Ledge installers and portable builds for every version are in [`windows-applications/ledge/releases`](windows-applications/ledge/releases), one folder per version; the index is [`windows-applications/ledge/releases/RELEASES_ALL_VERSIONS.md`](windows-applications/ledge/releases/RELEASES_ALL_VERSIONS.md).
 
 ## Layout
 
@@ -39,7 +39,7 @@ applications/
     └── ledge/
         ├── app/              current source (v2.6.0): C#/.NET 8/Avalonia, tests, NSIS installer, build.sh
         ├── versions/         source of every earlier version (1.0.0 → 2.5.0)
-        ├── releases/         one folder per version: notes, download links, checksums, test results
+        ├── releases/         one folder per version: exe files, notes, checksums, test results
         ├── project-archive/  brief, build history, instructions, logs, test summary
         ├── CHANGELOG.md      version history
         └── INSTALL.md        install guide
