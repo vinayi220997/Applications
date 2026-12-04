@@ -1,0 +1,339 @@
+{
+  "version": "1.7.0",
+  "started": "2026-12-03T20:26:59.9913855+00:00",
+  "finished": "2026-12-03T20:28:42.0878732+00:00",
+  "passed": 66,
+  "failed": 0,
+  "results": [
+    {
+      "Name": "platform",
+      "Passed": true,
+      "Detail": "Fallback (Unix), Unix 6.18.44.1157, .NET 8.0.34"
+    },
+    {
+      "Name": "dock bar Bottom",
+      "Passed": true,
+      "Detail": "rect 0, 870, 1600, 30, app bar registered: False"
+    },
+    {
+      "Name": "dock bar Top",
+      "Passed": true,
+      "Detail": "rect 0, 0, 1600, 30, app bar registered: False"
+    },
+    {
+      "Name": "dock bar Left",
+      "Passed": true,
+      "Detail": "rect 0, 0, 30, 900, app bar registered: False"
+    },
+    {
+      "Name": "dock bar Right",
+      "Passed": true,
+      "Detail": "rect 1570, 0, 30, 900, app bar registered: False"
+    },
+    {
+      "Name": "seed sample data",
+      "Passed": true,
+      "Detail": "clipboard, launcher, reminder, world clock, command"
+    },
+    {
+      "Name": "copy deck collect",
+      "Passed": true,
+      "Detail": "5 items (text, link, file, image, duplicate), order persisted, combine-as-text 4 lines \u002B 1 image skipped"
+    },
+    {
+      "Name": "copy deck second deck",
+      "Passed": true,
+      "Detail": "2 decks, Research has 1 item"
+    },
+    {
+      "Name": "panel selection",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel clipboard",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel deck",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel launcher",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel media",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel meeting",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel perf",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel reminder",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel pomodoro",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel units",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel url",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel image",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel files",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel finder",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel devtools",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel text",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel color",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel browser",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel commands",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel meetings",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel calendar",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "copy deck panel (Light)",
+      "Passed": true,
+      "Detail": "5 numbered item cards rendered"
+    },
+    {
+      "Name": "copy deck panel (Dark)",
+      "Passed": true,
+      "Detail": "5 numbered item cards rendered"
+    },
+    {
+      "Name": "copy deck bar chip",
+      "Passed": true,
+      "Detail": "chip shown collecting and off"
+    },
+    {
+      "Name": "copy deck paste without a target",
+      "Passed": true,
+      "Detail": "stopped with a clear message, no items lost"
+    },
+    {
+      "Name": "copy deck copy all as text",
+      "Passed": true,
+      "Detail": "Copied 4 items as one text, one per line. Press Ctrl\u002BV anywhere. 1 image was left out."
+    },
+    {
+      "Name": "all tools grid",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "smart bar: used tools come to the front",
+      "Passed": true,
+      "Detail": "in front: meetings, commands, browser, color, text"
+    },
+    {
+      "Name": "smart bar: idle tools go back, using again brings them back",
+      "Passed": true,
+      "Detail": "went back after 2 s, came back on use"
+    },
+    {
+      "Name": "smart bar: keep on bar toggle",
+      "Passed": true,
+      "Detail": "pinned and unpinned"
+    },
+    {
+      "Name": "clipboard panel redesign (Light)",
+      "Passed": true,
+      "Detail": "5 cards"
+    },
+    {
+      "Name": "clipboard panel redesign (Dark)",
+      "Passed": true,
+      "Detail": "5 cards"
+    },
+    {
+      "Name": "bar with animations off",
+      "Passed": true,
+      "Detail": "rebuilt both ways"
+    },
+    {
+      "Name": "classic bar (smart bar off)",
+      "Passed": true,
+      "Detail": "every enabled tool shown, then back to smart"
+    },
+    {
+      "Name": "manage tools: disable then enable again",
+      "Passed": true,
+      "Detail": "turned off and on again from Settings and from the right-click menu; it comes back on the bar and is saved"
+    },
+    {
+      "Name": "island: switch to floating",
+      "Passed": true,
+      "Detail": "island 1064\u00D738 centred, no space reserved, docked settings kept"
+    },
+    {
+      "Name": "island: drag stays on screen",
+      "Passed": true,
+      "Detail": "clamped at both corners; free drop kept and saved"
+    },
+    {
+      "Name": "island: snap to edge and corner",
+      "Passed": true,
+      "Detail": "left edge (x kept), bottom-right corner (animated)"
+    },
+    {
+      "Name": "island: vertical orientation keeps its place",
+      "Passed": true,
+      "Detail": "38\u00D7526, centre kept, popups open"
+    },
+    {
+      "Name": "island 1: expanded \u002B normal visibility",
+      "Passed": true,
+      "Detail": "full opacity; Hide button present and clickable"
+    },
+    {
+      "Name": "island 2: expanded \u002B Hide (stays interactive; 3 s hover reveal, 3 s fade)",
+      "Passed": true,
+      "Detail": "faint at 12%, same rect, hit-testing reaches the buttons; revealed after 3 s hover, faded 3 s after leaving"
+    },
+    {
+      "Name": "island 5: expanded \u002B Hide, then Unhide",
+      "Passed": true,
+      "Detail": "Unhide works straight from the faint island; full opacity; saved"
+    },
+    {
+      "Name": "island 3: minimized \u002B normal visibility (Maximize on hover, no auto-expand)",
+      "Passed": true,
+      "Detail": "square 52\u00D752, grid icon; Maximize appears at once on hover and hides on leave; 3.5 s hover did not expand; click restored the island in place"
+    },
+    {
+      "Name": "island 7: dragging while minimized",
+      "Passed": true,
+      "Detail": "square moved to 40, 40; still minimized, still visible; place saved"
+    },
+    {
+      "Name": "island 4: minimized \u002B Hide (3 s reveal, then Maximize)",
+      "Passed": true,
+      "Detail": "faint square; after 3 s hover full opacity then Maximize; leaving hid Maximize and faded it after 3 s"
+    },
+    {
+      "Name": "island 6: minimized \u002B Hide, then restore",
+      "Passed": true,
+      "Detail": "first click showed the square and Maximize, second restored; Hide stayed on and the island went faint 3 s after leaving"
+    },
+    {
+      "Name": "island 8: dragging while transparent",
+      "Passed": true,
+      "Detail": "moved while faint; still faint, same size, not minimized"
+    },
+    {
+      "Name": "island 9: orientation switch keeps Hide and Minimize",
+      "Passed": true,
+      "Detail": "hidden vertical island; minimized square kept through a switch back to horizontal"
+    },
+    {
+      "Name": "island 10: Hide and Minimize restored after restart",
+      "Passed": true,
+      "Detail": "minimized \u002B hidden saved and restored; back to expanded \u002B visible"
+    },
+    {
+      "Name": "island: state survives restart",
+      "Passed": true,
+      "Detail": "floating, vertical, corner, place (0.46, 0.29) and square place restored"
+    },
+    {
+      "Name": "island: settings page while floating",
+      "Passed": true,
+      "Detail": "floating section shown; reserve space and centre tools greyed out with an explanation"
+    },
+    {
+      "Name": "island: back to docked bar",
+      "Passed": true,
+      "Detail": "docked again with the original edge and reserve-space setting"
+    },
+    {
+      "Name": "performance sample",
+      "Passed": true,
+      "Detail": "CPU 3.0%, RAM 16% of 15.7 GB, GPU n/a"
+    },
+    {
+      "Name": "media session query",
+      "Passed": true,
+      "Detail": "no media playing (ok)"
+    },
+    {
+      "Name": "pixel under cursor",
+      "Passed": true,
+      "Detail": "not supported on this platform"
+    },
+    {
+      "Name": "reminder alert (popup)",
+      "Passed": true,
+      "Detail": "shown and closed"
+    },
+    {
+      "Name": "settings window",
+      "Passed": true,
+      "Detail": "shown, 13 pages rendered"
+    },
+    {
+      "Name": "toast",
+      "Passed": true,
+      "Detail": "Self-test toast"
+    }
+  ]
+}

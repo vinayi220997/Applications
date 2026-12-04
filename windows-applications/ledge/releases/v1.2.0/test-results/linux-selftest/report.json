@@ -1,0 +1,174 @@
+{
+  "version": "1.2.0",
+  "started": "2026-12-02T18:15:04.3896159+00:00",
+  "finished": "2026-12-02T18:15:40.9483936+00:00",
+  "passed": 33,
+  "failed": 0,
+  "results": [
+    {
+      "Name": "platform",
+      "Passed": true,
+      "Detail": "Fallback (Unix), Unix 6.18.44.1098, .NET 8.0.34"
+    },
+    {
+      "Name": "dock bar Bottom",
+      "Passed": true,
+      "Detail": "rect 0, 870, 1600, 30, app bar registered: False"
+    },
+    {
+      "Name": "dock bar Top",
+      "Passed": true,
+      "Detail": "rect 0, 0, 1600, 30, app bar registered: False"
+    },
+    {
+      "Name": "dock bar Left",
+      "Passed": true,
+      "Detail": "rect 0, 0, 30, 900, app bar registered: False"
+    },
+    {
+      "Name": "dock bar Right",
+      "Passed": true,
+      "Detail": "rect 1570, 0, 30, 900, app bar registered: False"
+    },
+    {
+      "Name": "seed sample data",
+      "Passed": true,
+      "Detail": "clipboard, launcher, reminder, world clock, command"
+    },
+    {
+      "Name": "panel selection",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel clipboard",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel launcher",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel media",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel meeting",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel perf",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel reminder",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel pomodoro",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel units",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel url",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel image",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel files",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel finder",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel devtools",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel text",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel color",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel browser",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel commands",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel meetings",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "panel calendar",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "all tools grid",
+      "Passed": true,
+      "Detail": "opened and rendered"
+    },
+    {
+      "Name": "performance sample",
+      "Passed": true,
+      "Detail": "CPU 1.6%, RAM 17% of 15.7 GB, GPU n/a"
+    },
+    {
+      "Name": "media session query",
+      "Passed": true,
+      "Detail": "no media playing (ok)"
+    },
+    {
+      "Name": "pixel under cursor",
+      "Passed": true,
+      "Detail": "not supported on this platform"
+    },
+    {
+      "Name": "reminder alert (popup)",
+      "Passed": true,
+      "Detail": "shown and closed"
+    },
+    {
+      "Name": "settings window",
+      "Passed": true,
+      "Detail": "shown, 13 pages rendered"
+    },
+    {
+      "Name": "toast",
+      "Passed": true,
+      "Detail": "Self-test toast"
+    }
+  ]
+}

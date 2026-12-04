@@ -1,0 +1,33 @@
+Ledge 1.1.0 self-test: 32/32 passed
+PASS  platform  Fallback (Unix), Unix 6.18.44.1098, .NET 8.0.34
+PASS  dock bar Bottom  rect 0, 856, 1600, 44, app bar registered: False
+PASS  dock bar Top  rect 0, 0, 1600, 44, app bar registered: False
+PASS  dock bar Left  rect 0, 0, 44, 900, app bar registered: False
+PASS  dock bar Right  rect 1556, 0, 44, 900, app bar registered: False
+PASS  seed sample data  clipboard, launcher, reminder, world clock, command
+PASS  panel selection  opened and rendered
+PASS  panel clipboard  opened and rendered
+PASS  panel launcher  opened and rendered
+PASS  panel media  opened and rendered
+PASS  panel meeting  opened and rendered
+PASS  panel perf  opened and rendered
+PASS  panel reminder  opened and rendered
+PASS  panel pomodoro  opened and rendered
+PASS  panel units  opened and rendered
+PASS  panel url  opened and rendered
+PASS  panel image  opened and rendered
+PASS  panel files  opened and rendered
+PASS  panel finder  opened and rendered
+PASS  panel devtools  opened and rendered
+PASS  panel text  opened and rendered
+PASS  panel color  opened and rendered
+PASS  panel browser  opened and rendered
+PASS  panel commands  opened and rendered
+PASS  panel meetings  opened and rendered
+PASS  panel calendar  opened and rendered
+PASS  performance sample  CPU 2.2%, RAM 25% of 15.7 GB, GPU n/a
+PASS  media session query  no media playing (ok)
+PASS  pixel under cursor  not supported on this platform
+PASS  reminder alert (popup)  shown and closed
+PASS  settings window  shown and closed
+PASS  toast  Self-test toast

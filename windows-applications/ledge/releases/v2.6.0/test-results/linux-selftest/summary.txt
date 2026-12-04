@@ -1,0 +1,109 @@
+Ledge 2.6.0 self-test: 108/108 passed
+PASS  platform  Fallback (Unix), Unix 6.18.44.1252, .NET 8.0.34
+PASS  dock bar Bottom  rect 0, 870, 1600, 30, app bar registered: False
+PASS  dock bar Top  rect 0, 0, 1600, 30, app bar registered: False
+PASS  dock bar Left  rect 0, 0, 30, 900, app bar registered: False
+PASS  dock bar Right  rect 1570, 0, 30, 900, app bar registered: False
+PASS  seed sample data  clipboard, launcher, reminder, world clock, command
+PASS  copy deck collect  5 items (text, link, file, image, duplicate), order persisted, combine-as-text 4 lines + 1 image skipped
+PASS  copy deck second deck  2 decks, Research has 1 item
+PASS  panel selection  opened and rendered
+PASS  panel clipboard  opened and rendered
+PASS  panel deck  opened and rendered
+PASS  panel launcher  opened and rendered
+PASS  panel media  opened and rendered
+PASS  panel meeting  opened and rendered
+PASS  panel perf  opened and rendered
+PASS  panel reminder  opened and rendered
+PASS  panel pomodoro  opened and rendered
+PASS  panel units  opened and rendered
+PASS  panel url  opened and rendered
+PASS  panel image  opened and rendered
+PASS  panel files  opened and rendered
+PASS  panel finder  opened and rendered
+PASS  panel devtools  opened and rendered
+PASS  panel text  opened and rendered
+PASS  panel color  opened and rendered
+PASS  panel browser  opened and rendered
+PASS  panel commands  opened and rendered
+PASS  panel meetings  opened and rendered
+PASS  panel calendar  opened and rendered
+PASS  panel awake  opened and rendered
+PASS  panel ruler  opened and rendered
+PASS  panel screenshot  opened and rendered
+PASS  panel ocr  opened and rendered
+PASS  panel record  opened and rendered
+PASS  copy deck panel (Light)  5 numbered item cards rendered
+PASS  copy deck panel (Dark)  5 numbered item cards rendered
+PASS  copy deck bar chip  chip shown collecting and off
+PASS  copy deck paste without a target  stopped with a clear message, no items lost
+PASS  copy deck copy all as text  Copied 4 items as one text, one per line. Press Ctrl+V anywhere. 1 image was left out.
+PASS  all tools grid  opened and rendered
+PASS  smart bar: used tools come to the front  in front: record, ocr, screenshot, ruler, awake
+PASS  smart bar: idle tools go back, using again brings them back  went back after 2 s, came back on use
+PASS  smart bar: keep on bar toggle  pinned and unpinned
+PASS  clipboard panel redesign (Light)  5 cards
+PASS  clipboard panel redesign (Dark)  5 cards
+PASS  bar with animations off  rebuilt both ways
+PASS  classic bar (smart bar off)  every enabled tool shown, then back to smart
+PASS  manage tools: pinned tools listed together on top; unpinning puts a tool back among the others  pinned "Screen recording" (last on the list) → it moved up under "Pinned" with the other pinned tools, saved; unpinned → back to its own place at the end of "Other tools"
+PASS  manage tools: disable then enable again  turned off and on again from Settings and from the right-click menu; it comes back on the bar and is saved
+PASS  island: switch to floating  island 1120×38 centred, no space reserved, docked settings kept
+PASS  island: drag stays on screen  clamped at both corners; free drop kept and saved
+PASS  island: snap to edge and corner  left edge (x kept), bottom-right corner (animated)
+PASS  island: vertical orientation keeps its place  38×568, centre kept, popups open
+PASS  island 1: expanded + normal visibility  full opacity; Hide button present and clickable
+PASS  island 2: expanded + Hide (stays interactive; 3 s hover reveal, 3 s fade)  faint at 12%, same rect, hit-testing reaches the buttons; revealed after 3 s hover, faded 3 s after leaving
+PASS  island 5: expanded + Hide, then Unhide  Unhide works straight from the faint island; full opacity; saved
+PASS  island 3: minimized + normal visibility (Maximize on hover, no auto-expand)  shrinks smoothly into a 52×52 square at the island's own centre and grows back the same way; grid icon; Maximize appears at once on hover and hides on leave; 3.5 s hover did not expand; click restored the island in place
+PASS  island 7: dragging while minimized  square moved to 534, 40; Maximize grew the island from there (kept on screen), Minimize shrank it back; place saved
+PASS  island 4: minimized + Hide (3 s reveal, then Maximize)  faint square; after 3 s hover full opacity then Maximize; leaving hid Maximize and faded it after 3 s
+PASS  island 6: minimized + Hide, then restore  first click showed the square and Maximize, second restored; Hide stayed on and the island went faint 3 s after leaving
+PASS  island 8: dragging while transparent  moved while faint; still faint, same size, not minimized
+PASS  island 9: orientation switch keeps Hide and Minimize  hidden vertical island; minimized square kept through a switch back to horizontal
+PASS  island 10: Hide and Minimize restored after restart  minimized + hidden saved and restored; back to expanded + visible
+PASS  island: state survives restart  floating, vertical, corner, place (0.47, 0.32) and square place restored
+PASS  island: settings page while floating  floating section shown; reserve space and centre tools greyed out with an explanation
+PASS  island: back to docked bar  docked again with the original edge and reserve-space setting
+PASS  image tool: add several pictures at once, with thumbnails  4 pictures (JPEG, PNG with transparency, WEBP, BMP) added in one go with thumbnails; a non-picture was skipped
+PASS  image tool: paste a copied picture, and from Clipboard history  pasted twice from the clipboard (each shows as a thumbnail, saved under Pictures › Ledge); 0 picture(s) offered from Clipboard history; remove works
+PASS  image tool: compress every picture (real size drop)  photo.jpg 261.1 KB→69.2 KB; logo.png 215.6 KB→68.7 KB; pic.webp 114.8 KB→15.6 KB; scan.bmp 468.8 KB→43.4 KB; pasted-20261204-114733.png 753 B→102 B
+PASS  image tool: resize and convert every picture  50% resize gave exact sizes for all; converted all to JPEG at the same size
+PASS  image tool: PDF from one and from all pictures  5-page PDF (1.7 MB); a single-picture A4 PDF works too
+PASS  image tool: Copy puts the processed picture on the clipboard  result copied as a picture 1200×800; feedback: "Result copied. Paste it anywhere with Ctrl+V."
+PASS  image tool: preview window shows sizes, settings and expected output  original size and dimensions, current settings, expected output (1200 × 800 px, JPEG, 22.4 KB (91% smaller)) and final result shown
+PASS  image tool: editing canvas (crop, rotate, flip, free transform, resize, adjust, undo, save, copy)  turned, flipped, cropped to half (crop box drawn), adjusted, undo/redo, resized to 200 px wide; saved photo_edited.jpg at 200×300; Copy put it on the clipboard and in Clipboard history as a 200×300 image
+PASS  crop: 8 handles (real mouse drags), Shift keeps shape, Alt from centre, every ratio incl. custom  real mouse drags: right edge widened only the width; top edge moved only the top; Shift + corner kept the shape; Alt + edge grew both sides; 1:1, 4:3, 3:4, 16:9, 9:16, 3:2, 2:3, Original and Custom 5:2 all held while dragging; applied 545×219
+PASS  perspective crop: drag 4 corners, straighten to a rectangle, cancel and reset, crossed corners refused  real mouse drag moved a corner; corners placed on an angled page; crossed corners refused; cancel left it unchanged; applied → straightened 632×393 page; undo works
+PASS  image layers: text, brush, line and shapes are separate editable layers (create, move, resize, rotate, endpoints)  text placed by click, typed, made bold; brush: 2 strokes on one layer, eraser stroke, undo/redo; line drawn straight with Shift, endpoint dragged; shape moved with a real drag; resized by its corner; rotated to 90°; 11 shape kinds; 14 layers; exported 1200×800 with the layers flattened, original file unchanged
+PASS  layers panel: select, rename, hide/show, lock, reorder, duplicate, delete, merge, opacity, saved with the picture  3 shapes → 3 rows; row click selects; renamed; eye hides (export differs) and shows; lock blocks moving and deleting; reorder; duplicate; delete + undo; opacity 40%; merge down → 1 picture layer with identical output; closed and reopened → 2 layers restored (2 layers)
+PASS  background: detect subject, remove / blur / colour on a layer, selection brush add/subtract, invert, refine  detected the subject (IoU 1.00 with the true shape); Remove → transparent PNG corner, subject kept; Blur → opaque, no red halo beside the subject (#ffa3c8dd); Colour #00C853 behind; real brush subtract 0.154→0.139, add → 0.149, undo ×2 → 0.154; invert 0.846; refine edges ran; hiding the layer gives back the original pixels
+PASS  magic eraser: brush over an object, release → rebuilt from surroundings at full size, compare, retry, multiple removals, no freeze  real mouse stroke over a tree trunk; rebuilt in 1.0 s while the window answered within 1 ms; patch kept at full resolution; result 1600×1000 with no trunk colour left (sky blue 224, grass green 130); compare toggle; retry → new result (seed 2); second removal → 2 layers; undo
+PASS  crop: add custom ratios (width × height → 5:7), save, apply, no duplicates, remove with ×, kept after restart  typed 5 × 7 and pressed Save ratio (real clicks and drag) → "5:7" saved, selected and listed after 2:3; 21:9 saved; 10 × 14 refused (10:14 is the same shape as 5:7, which is already saved.); 4 × 3 refused (4:3 is already a built-in ratio.); crop box held 5:7 while dragging (548×766), applied → 548×766; × removed 21:9; built-in ratios have no × and can't be removed; saved ratio still there after reloading settings and in a new editor window
+PASS  workspace: wheel zoom towards the cursor, pan (middle button, Space + drag, Hand tool), Fit / 100% / Reset; picture size untouched  fitted at 30%; real wheel → 51%, the point under the cursor stayed put; middle-button drag panned 120×60 px; Space + drag panned; Hand tool drag panned; 100% = actual pixels; Fit to screen and Reset view; the picture stays 2400×1600 and unedited
+PASS  workspace: several pictures as layers: add, select several (box and Shift+click), move together, resize/rotate, align, distribute, copy/paste, duplicate, delete, whole-canvas export  3 pictures added at their own size; selection box picked 2 (real drag), Shift+click added the 3rd; dragged together (same offset); aligned tops; distributed (gaps 0.025 = 0.025); copy + paste → 3 more, deleted; duplicate + undo; rotated and resized with handles; one moved outside the picture: picture export 1200×800, whole-canvas export 1592×800 PNG
+PASS  AI Models page: hardware, cloud API + Ollama + LM Studio connections, search, category filter, enable/disable, the chosen model really runs AI writing  hardware: Intel(R) Xeon(R) Processor @ 2.30GHz (4 threads); 15.7 GB; graphics: No graphics card found; NPU: None found. Cloud API: wrong key reported, right key → 4 models (gpt-4o-mini Multimodal, embedding, whisper Audio, dall-e Image generation); Ollama → 3 models with capabilities; LM Studio API on real llama.cpp → 1 model; typed search "llava" → 1; Embedding filter → 2; switch off removed it from the choices. AI writing sent model llama3.2:3b with no key to Ollama ("OK (stand-in, model llama3.2:3b)"), gpt-4o-mini with the key to the cloud API ("OK (stand-in, model gpt-4o-mini)"), and the real tiny model chosen in the list generated 14 characters in 3.3 s; Test button: ledge-test-tiny-llama answered in 0.0 s: "."; choices kept after reloading.
+PASS  local models: models folder, import (copied), scan a folder (ONNX, GGUF, Safetensors; pickle skipped), details, Add to Ollama, remembered  models folder /tmp/ledge-models-st/AI-Models; copy on import turned on with a real click; imported 2 ONNX files (copied there), the .pt file refused as a pickle; scan found gguf, onnx, onnx, safetensors and skipped 1 pickle; GGUF read as "Ledge Test Tiny Llama" (llama, 256 tokens); details opened; Add to Ollama uploaded the file (sha-256 checked by the server) and created the model, which Ollama then listed; all of it remembered after reloading.
+PASS  image tasks run the chosen ONNX model: Background detect subject and Magic Eraser, then back to built-in  Detect subject used test_u2net_redness: 16.2% of the picture (true disc 15.3%); Magic Eraser used test_lama_meanfill: "Removed in 0.3 s (Magic Eraser 1) by test_lama_meanfill on CPU. Brush again to remove more."; set back to built-in → built-in used.
+PASS  clipboard audit: Ledge copies recorded once, restores not recorded, Explorer files = one item with preview  picture Copy (twice) → 1 image item; tool text Copy → 1 item (no second one from the watcher); Ledge's own restore → 0 items; HTML kept; Explorer copy of a picture + a document → 1 item with thumbnail, size and paths: 2 files: holiday.png, notes.txt (1.1 KB)
+PASS  maximum view: popup has a Maximum button that opens the side panel  Maximum in the Clipboard pop-up opened the side panel on the Clipboard tab group, showing Clipboard History
+PASS  maximum view: right side, bottom-anchored, width change  rests on the bottom of the work area at the right; width 480 → 700 px; moved to the left and back; saved
+PASS  Clipboard tab group: dropdown switches History ⇄ Copy Deck, each keeps its state  real mouse clicks: dropdown lists Clipboard History and Copy Deck; switched to Copy Deck (26 controls); last choice saved; switching back reuses the same pages (state kept)
+PASS  tabs: + opens tools; the X button closes tabs (real clicks); groups survive closing  real mouse clicks on X closed a tool tab and the Clipboard group tab (the group itself is kept); Copy Deck opens inside its group; empty state; tabs saved and restored
+PASS  Launcher: create a Tab Group (max 5 enforced in the UI), open it as one grouped tab  Create Tab Group → ticked 5 tools, the 6th is disabled ("5 of 5"); renamed; card shown; Open put it in the tab bar as one grouped tab (badge), dropdown switch kept; saved; closing the tab kept the group
+PASS  Launcher: App Group with tools opens them all once (no duplicates)  an App Group with Units (added twice) and Calendar opened 2 tabs; opening again didn't duplicate them
+PASS  Reserve Screen Window: full-height strip; pop-ups open beside it, not over it  on: a 460×900 px strip at the left; the Clipboard pop-up opened at x=466, beside it (strip ends at 460); off: released. Bug repro: reserve on the right then off → panel back at the right edge and bottom with full-height %, not the middle; Height % box disabled while reserving and enabled after
+PASS  settings Home: every tool with use, shortcuts and open buttons  26 tool cards with status, use count and shortcuts; quick-open buttons; full shortcut list
+PASS  keep awake: real clicks on modes, presets, Start, display, Extend, Reset, Stop, Until, Indefinite; bar countdown; battery stop; custom presets; history  Timed 15 min (bar 14:59) → display on → +30 min → reset 45 min → stop; Until 14:51; Off; Indefinite (∞); stopped on battery; preset 1 h 45 min saved and deleted; 4 history entries; power request followed each step; all real clicks
+PASS  keep awake settings page: switches, presets editor, reset  Stop on battery switch, preset 75 min added and deleted, default mode Indefinite, reset back to defaults
+PASS  screen ruler: open from the panel, real drag to move, stretch and turn, pointer readout, marker, keys, units, calibration, settings page  opened; window shaped to the ruler; moved by drag; stretched to 750 px with the 0 end fixed; turned to 90° with the grip; readout and marker; R/U keys; mm ticks; calibrated 3.995 px/mm from a bank card and cleared; numbers off, blue, 60% opacity, reset; Esc closed it; all real input
+PASS  screenshot: real clicks Area → drag on the frozen screen → saved, copied, preview; Copy, Delete; full screen; JPEG; gallery; save later; Esc cancels  area 300×50 with the right pixels, saved + copied; Copy; Delete; full screen 1600×900; JPEG without preview; Save later; Esc cancelled; gallery 3 pictures, click opens the newest; all real input
+PASS  screen text: real OCR of on-screen text through an area drag; automatic language; edit, Copy, Extract again in German; picture file in French; clipboard picture; history; settings  read "The quick brown fox jumps" + the invoice line from the screen (automatic → English, 4 languages); edit kept; Copy; extracted again in German; French picture file (French) incl. accents; clipboard picture; history listed and cleared; auto-copy on; clipboard read back: null
+PASS  settings: Storage & permissions (sizes, clear temporary files, histories, permissions), General (notifications, opening page, reset all), About & support  sizes listed; temporary files cleared; screen capture and microphone status; notifications off; Settings reopened on About & support (help, privacy, terms); Reset all brought defaults back
+PASS  screen recording: real clicks Record area → drag → indicator Pause/Resume/Stop → MP4 with sound and the paused time left out; rename, delete; full screen stopped from the panel; files list; microphone note; settings  area 640×360 recorded 3.7 s with a 2 s pause left out (file 4.2 s, AAC sound from the stand-in tone); bar ●/❚❚; renamed and deleted; full screen at 720p (1280×720, no sound) stopped from the panel; listed and deleted from the list; microphone switch → "Microphone: not available on this system"; all real input
+PASS  performance sample  CPU 0.0%, RAM 21% of 15.7 GB, GPU n/a
+PASS  media session query  no media playing (ok)
+PASS  pixel under cursor  not supported on this platform
+PASS  reminder alert (popup)  shown and closed
+PASS  settings window  shown, 20 pages rendered
+PASS  toast  Self-test toast
