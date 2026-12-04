@@ -2,7 +2,7 @@
 
 A dockable command bar for **Windows 10 and 11**. Ledge sits on any edge of your screen (or floats as an island) and puts everyday tools one click away: clipboard history and Copy Deck, launcher, media and Teams controls, reminders, unit and currency conversion, image editor, screenshots with text recognition (OCR), screen recording, Keep Awake, a screen ruler, developer and text tools, and more. Written in C# on .NET 8 with Avalonia 11.
 
-**Current version: 2.6.0** (2026-12-04)
+**Current version: 2.6.0_UI1** (2026-12-04): the Windows 11 look (Mica, accent colour, Windows 11 style Settings). Version rule: app or feature changes raise the number (2.7.0), UI-only changes raise the UI suffix (2.6.0_UI1, 2.6.0_UI2).
 
 Ledge is an original, independent app with its own name, code and icon. It was written from WindowSill's public feature descriptions and the behaviour of WindowSill's MIT-licensed extensions. It is not affiliated with WindowSill or Veler, LLC, and contains none of their code, branding or art.
 
@@ -10,7 +10,8 @@ Ledge is an original, independent app with its own name, code and icon. It was w
 
 | Version | Date | Installer | Portable |
 |---|---|---|---|
-| **2.6.0** | 2026-12-04 | [Ledge-Setup-2.6.0.exe](releases/v2.6.0/Ledge-Setup-2.6.0.exe) | [Ledge-2.6.0-portable.exe](releases/v2.6.0/Ledge-2.6.0-portable.exe) |
+| **2.6.0_UI1** | 2026-12-04 | [Ledge-Setup-2.6.0_UI1.exe](releases/v2.6.0_UI1/Ledge-Setup-2.6.0_UI1.exe) | [Ledge-2.6.0_UI1-portable.exe](releases/v2.6.0_UI1/Ledge-2.6.0_UI1-portable.exe) |
+| 2.6.0 | 2026-12-04 | [Ledge-Setup-2.6.0.exe](releases/v2.6.0/Ledge-Setup-2.6.0.exe) | [Ledge-2.6.0-portable.exe](releases/v2.6.0/Ledge-2.6.0-portable.exe) |
 | 2.5.0 | 2026-12-04 | [Ledge-Setup-2.5.0.exe](releases/v2.5.0/Ledge-Setup-2.5.0.exe) | [Ledge-2.5.0-portable.exe](releases/v2.5.0/Ledge-2.5.0-portable.exe) |
 | 2.4.0 | 2026-12-04 | [Ledge-Setup-2.4.0.exe](releases/v2.4.0/Ledge-Setup-2.4.0.exe) | [Ledge-2.4.0-portable.exe](releases/v2.4.0/Ledge-2.4.0-portable.exe) |
 | 2.3.0 | 2026-12-04 | [Ledge-Setup-2.3.0.exe](releases/v2.3.0/Ledge-Setup-2.3.0.exe) | [Ledge-2.3.0-portable.exe](releases/v2.3.0/Ledge-2.3.0-portable.exe) |
@@ -54,14 +55,14 @@ Full details per version: [`CHANGELOG.md`](CHANGELOG.md) and [`VERSION_HISTORY.m
 
 ```
 ledge/
-├── app/                 current source (v2.6.0): build, test and package from here
+├── app/                 current source (v2.6.0_UI1): build, test and package from here
 │   ├── src/Ledge.Core/  logic (no UI): clipboard, units, images, AI, recording, ...
 │   ├── src/Ledge.App/   Avalonia UI, Windows platform layer, built-in UI self-test
-│   ├── tests/           unit tests (1,184) and self-test helpers
+│   ├── tests/           unit tests (1,202) and self-test helpers
 │   ├── installer/       NSIS installer script, license, install notes
 │   ├── tools/           icon generator
 │   └── build.sh         one-command build: tests, self-test, Windows exe, installer
-├── versions/            full source of every earlier version (v1.0.0 → v2.5.0)
+├── versions/            full source of every earlier version (v1.0.0 → v2.6.0)
 ├── releases/            one folder per version: release notes, download page,
 │                        checksums, unit-test and UI self-test results with screenshots,
 │                        and both exe files (installer + portable)

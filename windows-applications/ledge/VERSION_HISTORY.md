@@ -4,6 +4,7 @@ Every Ledge version at a glance. "Windows run" says whether that build was run o
 
 | Version | Date | Highlights | Unit tests | UI self-test | Windows run |
 |---|---|---|---|---|---|
+| [2.6.0_UI1](releases/v2.6.0_UI1) | 2026-12-04 | Windows 11 look: Mica Settings, accent colour, Find a setting, faster clipboard list (UI only) | 1202/1202 | 112/112 | Not yet |
 | [2.6.0](releases/v2.6.0) | 2026-12-04 | Screen recording (area or full screen, mic + device sound, pause, MP4) | 1184/1184 | 108/108 | Not yet |
 | [2.5.0](releases/v2.5.0) | 2026-12-04 | Screenshot, Screen text (OCR), Storage & permissions settings | 1172/1172 | 106/106 | Not yet |
 | [2.4.0](releases/v2.4.0) | 2026-12-04 | Keep Awake and Screen ruler | 1157/1157 | 101/101 | Not yet |

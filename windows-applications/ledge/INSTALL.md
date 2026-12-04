@@ -16,7 +16,7 @@ Pick a version in [`releases/RELEASES_ALL_VERSIONS.md`](releases/RELEASES_ALL_VE
 Each version folder has a `SHA256SUMS.txt`. In PowerShell:
 
 ```powershell
-Get-FileHash .\Ledge-Setup-2.6.0.exe -Algorithm SHA256
+Get-FileHash .\Ledge-Setup-2.6.0_UI1.exe -Algorithm SHA256
 ```
 
 The hash should match the line for that file.
