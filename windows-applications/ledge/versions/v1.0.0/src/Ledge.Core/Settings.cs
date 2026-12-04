@@ -1,0 +1,125 @@
+namespace Ledge.Core;
+
+public enum DockEdge { Bottom, Top, Left, Right }
+public enum ThemeMode { System, Dark, Light }
+public enum ReminderStyle { FullScreen, Popup }
+
+public sealed class LedgeSettings
+{
+    public static readonly string[] AllSills =
+    {
+        "clipboard", "launcher", "media", "meeting", "perf", "reminder", "pomodoro",
+        "units", "url", "image", "devtools", "text", "color", "browser", "commands", "calendar",
+    };
+
+    public DockEdge Edge { get; set; } = DockEdge.Bottom;
+    public int MonitorIndex { get; set; } = 0;
+    /// <summary>Bar thickness in device-independent pixels.</summary>
+    public int Thickness { get; set; } = 44;
+    /// <summary>Reserve screen space like the taskbar (Windows app bar) instead of floating over windows.</summary>
+    public bool ReserveSpace { get; set; } = true;
+    public bool ShowLabels { get; set; } = false;
+    public bool StartWithWindows { get; set; } = false;
+    public string ToggleHotkey { get; set; } = "Ctrl+Alt+Space";
+    public ThemeMode Theme { get; set; } = ThemeMode.System;
+    public List<string> EnabledSills { get; set; } = new(AllSills);
+    /// <summary>Hide sills that have nothing to do right now (e.g. media controls when nothing plays).</summary>
+    public bool ContextAware { get; set; } = true;
+
+    public int ClipboardLimit { get; set; } = 100;
+    public bool HideSensitiveClips { get; set; } = true;
+    public bool ExcludeFromScreenCapture { get; set; } = true;
+
+    public ReminderStyle ReminderStyle { get; set; } = ReminderStyle.FullScreen;
+
+    public int PomodoroWorkMinutes { get; set; } = 25;
+    public int PomodoroShortBreakMinutes { get; set; } = 5;
+    public int PomodoroLongBreakMinutes { get; set; } = 15;
+    public int PomodoroRoundsBeforeLongBreak { get; set; } = 4;
+
+    public string BaseCurrency { get; set; } = "USD";
+    public List<string> FavoriteCurrencies { get; set; } = new() { "usd", "eur", "gbp", "inr" };
+
+    public bool Use24HourClock { get; set; } = false;
+    public bool ShowSeconds { get; set; } = false;
+    public bool ShowDate { get; set; } = true;
+    public bool WeekStartsMonday { get; set; } = false;
+
+    public bool ShowCpu { get; set; } = true;
+    public bool ShowRam { get; set; } = true;
+    public bool ShowGpu { get; set; } = false;
+
+    public bool ShowMediaTitle { get; set; } = true;
+    public string TeamsToken { get; set; } = "";
+
+    public string AiEndpoint { get; set; } = "https://api.openai.com/v1/chat/completions";
+    public string AiModel { get; set; } = "gpt-4o-mini";
+    /// <summary>Stored encrypted for the current Windows user when possible (see App's SecretProtector).</summary>
+    public string AiApiKeyProtected { get; set; } = "";
+
+    public void Normalize()
+    {
+        // Hand-edited files can contain nulls: fall back to defaults rather than failing to start.
+        var d = new LedgeSettings();
+        EnabledSills ??= d.EnabledSills;
+        FavoriteCurrencies ??= d.FavoriteCurrencies;
+        ToggleHotkey ??= d.ToggleHotkey;
+        BaseCurrency ??= d.BaseCurrency;
+        AiEndpoint ??= d.AiEndpoint;
+        AiModel ??= d.AiModel;
+        AiApiKeyProtected ??= "";
+        TeamsToken ??= "";
+        Thickness = Math.Clamp(Thickness, 32, 96);
+        ClipboardLimit = Math.Clamp(ClipboardLimit, 10, 1000);
+        MonitorIndex = Math.Max(0, MonitorIndex);
+        PomodoroWorkMinutes = Math.Clamp(PomodoroWorkMinutes, 1, 180);
+        PomodoroShortBreakMinutes = Math.Clamp(PomodoroShortBreakMinutes, 1, 60);
+        PomodoroLongBreakMinutes = Math.Clamp(PomodoroLongBreakMinutes, 1, 120);
+        PomodoroRoundsBeforeLongBreak = Math.Clamp(PomodoroRoundsBeforeLongBreak, 1, 12);
+        EnabledSills = EnabledSills.Where(AllSills.Contains).Distinct().ToList();
+        if (string.IsNullOrWhiteSpace(ToggleHotkey)) ToggleHotkey = "Ctrl+Alt+Space";
+        BaseCurrency = string.IsNullOrWhiteSpace(BaseCurrency) ? "USD" : BaseCurrency.ToUpperInvariant();
+        FavoriteCurrencies = FavoriteCurrencies.Select(c => c.Trim().ToLowerInvariant()).Where(c => c.Length == 3).Distinct().ToList();
+    }
+
+    public static string DefaultPath => AppPaths.File("settings.json");
+
+    public static LedgeSettings Load(string? path = null)
+    {
+        var s = JsonStore.Load<LedgeSettings>(path ?? DefaultPath);
+        s.Normalize();
+        return s;
+    }
+
+    public void Save(string? path = null) => JsonStore.Save(path ?? DefaultPath, this);
+}
+
+/// <summary>Parses hotkeys like "Ctrl+Alt+Space" into Win32 modifier flags and a virtual-key code.</summary>
+public static class HotkeyParser
+{
+    public const uint ModAlt = 0x1, ModControl = 0x2, ModShift = 0x4, ModWin = 0x8;
+
+    public static bool TryParse(string text, out uint modifiers, out uint vk)
+    {
+        modifiers = 0; vk = 0;
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        foreach (var raw in text.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var p = raw.ToLowerInvariant();
+            switch (p)
+            {
+                case "ctrl": case "control": modifiers |= ModControl; continue;
+                case "alt": modifiers |= ModAlt; continue;
+                case "shift": modifiers |= ModShift; continue;
+                case "win": case "windows": modifiers |= ModWin; continue;
+            }
+            if (vk != 0) return false;
+            if (p.Length == 1 && char.IsLetterOrDigit(p[0])) vk = char.ToUpperInvariant(p[0]);
+            else if (p == "space") vk = 0x20;
+            else if (p.StartsWith('f') && int.TryParse(p[1..], out var f) && f is >= 1 and <= 24) vk = (uint)(0x70 + f - 1);
+            else if (p == "`" || p == "backtick") vk = 0xC0;
+            else return false;
+        }
+        return vk != 0 && modifiers != 0;
+    }
+}

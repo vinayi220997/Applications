@@ -1,0 +1,158 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Media;
+using Avalonia.Styling;
+using Avalonia.Themes.Fluent;
+using Ledge.App.Ui;
+
+namespace Ledge.App;
+
+public sealed class App : Application
+{
+    public static BarWindow? Bar { get; private set; }
+    public static string[] Args { get; set; } = Array.Empty<string>();
+    static TrayIcon? _tray;
+
+    public override void Initialize()
+    {
+        Styles.Add(new FluentTheme());
+        Styles.Add(new Material.Icons.Avalonia.MaterialIconStyles(null));
+        // Flat, compact buttons on the bar and in lists.
+        Styles.Add(new Style(x => x.OfType<Button>().Class("bar"))
+        {
+            Setters =
+            {
+                new Setter(Button.BackgroundProperty, Brushes.Transparent),
+                new Setter(Button.BorderThicknessProperty, new Thickness(0)),
+                new Setter(Button.PaddingProperty, new Thickness(7, 5)),
+                new Setter(Button.CornerRadiusProperty, new CornerRadius(6)),
+                new Setter(Avalonia.Layout.Layoutable.VerticalAlignmentProperty, Avalonia.Layout.VerticalAlignment.Center),
+            },
+        });
+        // Fluent popups: rounded, a hairline border, comfortable padding.
+        Styles.Add(new Style(x => x.OfType<FlyoutPresenter>())
+        {
+            Setters =
+            {
+                new Setter(FlyoutPresenter.CornerRadiusProperty, new CornerRadius(10)),
+                new Setter(FlyoutPresenter.PaddingProperty, new Thickness(12, 10, 6, 10)),
+                new Setter(FlyoutPresenter.BorderThicknessProperty, new Thickness(1)),
+                new Setter(FlyoutPresenter.BorderBrushProperty, new SolidColorBrush(Color.FromArgb(0x33, 0x80, 0x80, 0x80))),
+                new Setter(FlyoutPresenter.MaxWidthProperty, 520d),
+                new Setter(FlyoutPresenter.MaxHeightProperty, 900d),
+            },
+        });
+        Styles.Add(new Style(x => x.OfType<Border>().Class("card"))
+        {
+            Setters = { new Setter(Border.BackgroundProperty, new SolidColorBrush(Color.FromArgb(0x14, 0x80, 0x80, 0x80))) },
+        });
+        // Cards inside popups get a soft hover highlight.
+        Styles.Add(new Style(x => x.OfType<Border>().Class("card").Class(":pointerover"))
+        {
+            Setters = { new Setter(Border.BackgroundProperty, new SolidColorBrush(Color.FromArgb(0x24, 0x80, 0x80, 0x80))) },
+        });
+        Styles.Add(new Style(x => x.OfType<Button>().Class("chip"))
+        {
+            Setters =
+            {
+                new Setter(Button.BackgroundProperty, Brushes.Transparent),
+                new Setter(Button.PaddingProperty, new Thickness(6, 2)),
+                new Setter(Button.MaxWidthProperty, 170d),
+            },
+        });
+        Styles.Add(new Style(x => x.OfType<Button>().Class("row"))
+        {
+            Setters =
+            {
+                new Setter(Button.BackgroundProperty, Brushes.Transparent),
+                new Setter(Button.BorderThicknessProperty, new Thickness(0)),
+                new Setter(Button.HorizontalContentAlignmentProperty, Avalonia.Layout.HorizontalAlignment.Left),
+                new Setter(Button.PaddingProperty, new Thickness(6, 4)),
+            },
+        });
+        RequestedThemeVariant = ThemeVariant.Default;
+    }
+
+    public override void OnFrameworkInitializationCompleted()
+    {
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            AppHost.Start();
+            Bar = new BarWindow();
+            if (AppHost.Platform is Platform.FallbackPlatform fp) fp.TopLevelProvider = () => Bar;
+            Bar.Show();
+            RegisterHotkey();
+            SetupTray();
+            Log.Info($"Ledge {AppHost.Version} started on {AppHost.Platform.Name}");
+            if (Args.Contains("--first-run") || !File.Exists(Core.AppPaths.File("settings.json")))
+            {
+                AppHost.Settings.Save();
+                Toast.Show($"Ledge is running. Click the Ledge logo for settings, press {AppHost.Settings.ToggleHotkey} to show or hide the bar.", seconds: 8);
+            }
+            var selftest = Array.IndexOf(Args, "--selftest");
+            if (selftest >= 0) _ = SelfTest.RunAsync(selftest + 1 < Args.Length ? Args[selftest + 1] : Path.Combine(Path.GetTempPath(), "ledge-selftest"));
+        }
+        base.OnFrameworkInitializationCompleted();
+    }
+
+    public static void RegisterHotkey()
+    {
+        var failed = new List<string>();
+        if (!AppHost.Platform.RegisterHotkey(1, AppHost.Settings.ToggleHotkey, () => Bar?.Toggle())) failed.Add(AppHost.Settings.ToggleHotkey);
+        if (string.IsNullOrWhiteSpace(AppHost.Settings.ClipboardHotkey)) AppHost.Platform.UnregisterHotkey(2);
+        else if (
+            !AppHost.Platform.RegisterHotkey(2, AppHost.Settings.ClipboardHotkey, () => { if (Bar != null) { if (!Bar.IsVisible) Bar.Toggle(); Bar.Activate(); Bar.ShowPanel("clipboard"); } }))
+            failed.Add(AppHost.Settings.ClipboardHotkey);
+        for (var n = 1; n <= 9; n++)
+        {
+            var index = n - 1;
+            if (AppHost.Settings.KeyboardNavigation) AppHost.Platform.RegisterHotkey(10 + n, "Win+Ctrl+" + n, () => Bar?.ActivateItem(index));
+            else AppHost.Platform.UnregisterHotkey(10 + n);
+        }
+        if (failed.Count > 0 && OperatingSystem.IsWindows()) Toast.Show($"The shortcut {string.Join(" and ", failed)} is used by another app. Pick another in Settings.", error: true, seconds: 6);
+        var deckProblems = CopyDeckService.RegisterHotkeys();
+        if (deckProblems.Count > 0) Toast.Show("Copy Deck shortcuts not set: " + string.Join("; ", deckProblems) + ". Change them in Settings › Copy Deck.", error: true, seconds: 8);
+    }
+
+    void SetupTray()
+    {
+        try
+        {
+            var menu = new NativeMenu();
+            NativeMenuItem Item(string header, Action a) { var i = new NativeMenuItem(header); i.Click += (_, _) => Ui.U.Safe(a); return i; }
+            menu.Items.Add(Item("Show / hide bar", () => Bar?.Toggle()));
+            // safety net: one click from the tray always brings a hidden or minimized island back to normal
+            menu.Items.Add(Item("Show the island normally (Unhide + Maximize)", () =>
+            {
+                if (Bar is not { } b) return;
+                if (!b.IsVisible) b.Toggle();
+                b.SetIslandHidden(false);
+                b.SetIslandMinimized(false);
+            }));
+            menu.Items.Add(Item("Settings…", SettingsWindow.ShowSingle));
+            menu.Items.Add(new NativeMenuItemSeparator());
+            menu.Items.Add(Item("Exit", Exit));
+            _tray = new TrayIcon { Icon = Bar?.Icon, ToolTipText = "Ledge", Menu = menu, IsVisible = true };
+            _tray.Clicked += (_, _) => Bar?.Toggle();
+            TrayIcon.SetIcons(this, new TrayIcons { _tray });
+        }
+        catch (Exception ex) { Log.Error("tray", ex); }
+    }
+
+    public static void Exit()
+    {
+        try
+        {
+            AppHost.Platform.UnregisterHotkey(1); AppHost.Platform.UnregisterHotkey(2);
+            CopyDeckService.UnregisterHotkeys();
+            CopyDeckService.Flush();
+            if (Bar != null) AppHost.Platform.UndockBar(Bar);
+            _ = AppHost.Teams.DisposeAsync();
+        }
+        catch { }
+        if (_tray != null) _tray.IsVisible = false;
+        (Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Shutdown();
+    }
+}

@@ -1,0 +1,148 @@
+using Avalonia.Threading;
+using Ledge.App.Platform;
+using Ledge.Core;
+
+namespace Ledge.App;
+
+/// <summary>Shared services for the whole app (one instance per process).</summary>
+public static class AppHost
+{
+    public static string Version => typeof(AppHost).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
+
+    public static LedgeSettings Settings { get; private set; } = new();
+    public static IPlatform Platform { get; private set; } = null!;
+    public static ClipboardHistory Clipboard { get; private set; } = null!;
+    public static LauncherStore Launcher { get; private set; } = null!;
+    public static ReminderService Reminders { get; private set; } = null!;
+    public static PomodoroTimer Pomodoro { get; private set; } = null!;
+    public static CommandStore Commands { get; private set; } = null!;
+    public static WorldClockStore WorldClocks { get; private set; } = null!;
+    public static CurrencyService Currency { get; private set; } = null!;
+    public static UrlShortener Shortener { get; private set; } = null!;
+    public static AiClient Ai { get; private set; } = null!;
+    public static TeamsClient Teams { get; private set; } = null!;
+    public static List<string> RecentColors { get; private set; } = new();
+    /// <summary>When each tool was last used, for the smart bar.</summary>
+    public static ActivityTracker Activity { get; } = new();
+
+    public static event Action? SettingsChanged;
+    /// <summary>Fires every second on the UI thread.</summary>
+    public static event Action? Tick;
+
+    public static PerfSample? LastPerf { get; private set; }
+    public static readonly List<PerfSample> PerfHistory = new();
+    public static MediaInfo? Media { get; private set; }
+
+    /// <summary>Text currently selected in another app (Windows only), or null.</summary>
+    public static SelectionWatcher.Selection? Selection { get; private set; }
+    public static event Action? SelectionChanged;
+    static SelectionWatcher? _selection;
+
+    /// <summary>Best text to pre-fill a tool with: the current selection, else the clipboard.</summary>
+    public static async Task<string?> SuggestedTextAsync() => Selection?.Text ?? await Platform.GetClipboardTextAsync();
+
+    static DispatcherTimer? _timer;
+
+    public static void Init(IPlatform platform)
+    {
+        Platform = platform;
+        Settings = LedgeSettings.Load();
+        Clipboard = new ClipboardHistory(Settings.ClipboardLimit);
+        Launcher = new LauncherStore();
+        Reminders = new ReminderService();
+        Commands = new CommandStore();
+        WorldClocks = new WorldClockStore();
+        Currency = new CurrencyService();
+        Shortener = new UrlShortener();
+        Ai = new AiClient();
+        RecentColors = JsonStore.Load<List<string>>(AppPaths.File("colors.json"));
+        Pomodoro = new PomodoroTimer();
+        ApplyPomodoroSettings();
+        CopyDeckService.Init();
+        Activity.Window = TimeSpan.FromMinutes(Settings.ActiveToolMinutes);
+        Teams = new TeamsClient(() => Settings.TeamsToken, token => Dispatcher.UIThread.Post(() => { Settings.TeamsToken = token; Settings.Save(); }));
+
+        platform.Copied += (item, png) =>
+        {
+            try
+            {
+                if (png != null) item.ImageFile = Clipboard.SaveImage(png);
+                Clipboard.Add(item);
+            }
+            catch (Exception ex) { Log.Error("clipboard add", ex); }
+            // Copy Deck keeps its own copy (and its own image file), so trimming the history never touches a deck.
+            try { CopyDeckService.OnCopied(item, png); }
+            catch (Exception ex) { Log.Error("deck collect", ex); }
+        };
+    }
+
+    public static void Start()
+    {
+        Platform.StartClipboardWatch();
+        if (Settings.EnabledSills.Contains("meeting")) Teams.Start(Version);
+        if (OperatingSystem.IsWindows() && Settings.SelectionActions)
+        {
+            try
+            {
+                _selection = new SelectionWatcher();
+                _selection.Changed += s => { Selection = s; SelectionChanged?.Invoke(); };
+            }
+            catch (Exception ex) { Log.Error("selection watcher start", ex); }
+        }
+        _timer = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Normal, async (_, _) => await OnTick());
+        _timer.Start();
+    }
+
+    static int _tickCount;
+
+    static async Task OnTick()
+    {
+        _tickCount++;
+        try
+        {
+            Platform.PollForeground();
+            LastPerf = Platform.SamplePerf();
+            PerfHistory.Add(LastPerf);
+            if (PerfHistory.Count > 60) PerfHistory.RemoveAt(0);
+            Pomodoro.Tick();
+            foreach (var r in Reminders.CollectDue()) Ui.ReminderAlert.Show(r);
+            if (_tickCount % 2 == 0 && Settings.EnabledSills.Contains("media")) Media = await Platform.GetMediaAsync();
+        }
+        catch (Exception ex) { Log.Error("tick", ex); }
+        Tick?.Invoke();
+    }
+
+    public static void ApplyPomodoroSettings()
+    {
+        Pomodoro.Focus = TimeSpan.FromMinutes(Settings.PomodoroWorkMinutes);
+        Pomodoro.ShortBreak = TimeSpan.FromMinutes(Settings.PomodoroShortBreakMinutes);
+        Pomodoro.LongBreak = TimeSpan.FromMinutes(Settings.PomodoroLongBreakMinutes);
+        Pomodoro.RoundsBeforeLongBreak = Settings.PomodoroRoundsBeforeLongBreak;
+    }
+
+    public static void SaveSettings()
+    {
+        Settings.Normalize();
+        Settings.Save();
+        Clipboard.Limit = Settings.ClipboardLimit;
+        ApplyPomodoroSettings();
+        CopyDeckService.ApplySettings();
+        Activity.Window = TimeSpan.FromMinutes(Settings.ActiveToolMinutes);
+        try { Platform.SetAutoStart(Settings.StartWithWindows); } catch (Exception ex) { Log.Error("autostart", ex); }
+        SettingsChanged?.Invoke();
+    }
+
+    public static void AddRecentColor(string hex)
+    {
+        RecentColors.Remove(hex);
+        RecentColors.Insert(0, hex);
+        if (RecentColors.Count > 12) RecentColors.RemoveRange(12, RecentColors.Count - 12);
+        JsonStore.Save(AppPaths.File("colors.json"), RecentColors);
+    }
+
+    public static string AiKey
+    {
+        get => Platform.Unprotect(Settings.AiApiKeyProtected);
+        set => Settings.AiApiKeyProtected = Platform.Protect(value.Trim());
+    }
+}
