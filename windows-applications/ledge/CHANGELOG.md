@@ -3,6 +3,15 @@
 All notable changes to Ledge, newest first. Full release notes for each version are in [`releases/`](releases).
 
 
+## [2.6.0_UI1](releases/v2.6.0_UI1) - 2026-12-04
+
+UI-only release (same app and tools as 2.6.0).
+- Windows 11 look on Avalonia: Settings window with Mica backdrop, content in the title bar with Back, NavigationView-style sidebar with an accent pill, WinUI SettingsCard-style cards, "Find a setting" search (Ctrl+F) across every page and setting.
+- Accent colour: follows the Windows accent colour live, or pick one of 12 colours or any #RRGGBB in Settings › Personalization.
+- WinUI 3 light/dark colour tokens as theme resources; WinUI corner sizes.
+- Clipboard history's Earlier list is virtualized (fast with long histories; shows every kept item).
+- Versioning: UI-only changes raise the _UI suffix; the installer, Settings and About show the full version.
+
 ## [2.6.0](releases/v2.6.0) - 2026-12-04
 
 - Screen recording tool: area or full screen, microphone and device audio (mixed, with volumes), pause/resume, countdown, indicator, MP4 (H.264 + AAC) by Windows' encoder, result window (play, rename, save a copy, share, show, delete), recordings list, settings.

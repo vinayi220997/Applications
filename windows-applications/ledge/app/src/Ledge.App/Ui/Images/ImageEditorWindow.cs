@@ -681,7 +681,7 @@ public sealed partial class ImageEditorWindow : Window
         _overlay.Children.Add(line);
         for (var i = 0; i < 4; i++)
         {
-            var dot = new Ellipse { Width = 16, Height = 16, Fill = new SolidColorBrush(Color.Parse("#FF0078D4")), Stroke = Brushes.White, StrokeThickness = 2, IsHitTestVisible = false };
+            var dot = new Ellipse { Width = 16, Height = 16, Fill = new SolidColorBrush(Win11.Accent), Stroke = Brushes.White, StrokeThickness = 2, IsHitTestVisible = false };
             Canvas.SetLeft(dot, pts[i].X - 8); Canvas.SetTop(dot, pts[i].Y - 8);
             _overlay.Children.Add(dot);
         }

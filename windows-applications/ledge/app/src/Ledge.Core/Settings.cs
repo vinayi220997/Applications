@@ -114,6 +114,8 @@ public sealed class LedgeSettings
         "clipboard", "launcher", "media", "meeting", "perf", "reminder", "pomodoro", "units", "url", "image", "devtools", "text", "color", "browser", "commands", "calendar",
     };
     public ThemeMode Theme { get; set; } = ThemeMode.System;
+    /// <summary>Accent colour as #RRGGBB; empty follows the Windows accent colour (2.6.0_UI1).</summary>
+    public string AccentColor { get; set; } = "";
 
     // ---------------------------------------------------------------- Smart bar (1.5)
     /// <summary>Minimal bar: only kept tools are always shown; recently used ones come to the front for a while.</summary>
@@ -199,6 +201,14 @@ public sealed class LedgeSettings
         ToolLastUsed[id] = now;
     }
 
+    /// <summary>Keeps "#RRGGBB" (upper case, # added); anything else becomes "" (follow Windows).</summary>
+    public static string NormalizeAccent(string? value)
+    {
+        var v = (value ?? "").Trim().TrimStart('#');
+        if (v.Length != 6 || !v.All(Uri.IsHexDigit)) return "";
+        return "#" + v.ToUpperInvariant();
+    }
+
     public void Normalize()
     {
         // Hand-edited files can contain nulls: fall back to defaults rather than failing to start.
@@ -248,6 +258,7 @@ public sealed class LedgeSettings
         ActiveToolMinutes = Math.Clamp(ActiveToolMinutes, 1, 240);
         MaxActiveTools = Math.Clamp(MaxActiveTools, 1, 12);
         ClipboardVisibleMinutes = Math.Clamp(ClipboardVisibleMinutes, 0, 1440);
+        AccentColor = NormalizeAccent(AccentColor);
         DeckToggleHotkey ??= ""; DeckOpenHotkey ??= ""; DeckPasteAllHotkey ??= "";
         DeckPasteNextHotkey ??= ""; DeckNewHotkey ??= ""; DeckSwitchHotkey ??= "";
         DeckMaxItems = Math.Clamp(DeckMaxItems, 5, 1000);

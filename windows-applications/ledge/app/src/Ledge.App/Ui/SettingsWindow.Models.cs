@@ -125,7 +125,7 @@ public sealed partial class SettingsWindow
             var dp = new DockPanel();
             DockPanel.SetDock(icon, Avalonia.Controls.Dock.Left);
             dp.Children.Add(icon); dp.Children.Add(text);
-            _taskPanel.Children.Add(new Border { Background = CardBackground(0x14), CornerRadius = new CornerRadius(6), Padding = new Thickness(16, 10), Child = dp });
+            _taskPanel.Children.Add(new Border { Classes = { "settingscard" }, Child = dp });
         }
     }
 
@@ -289,7 +289,7 @@ public sealed partial class SettingsWindow
                 body.Children.Add(Card(MaterialIconKind.KeyOutline, "API key", string.IsNullOrEmpty(c.KeyProtected) ? "No key saved" : "A key is saved (encrypted)", key));
             }
         }
-        return new Border { Background = CardBackground(0x14), CornerRadius = new CornerRadius(6), Padding = new Thickness(16, 10), Child = body };
+        return new Border { Classes = { "settingscard" }, Child = body };
     }
 
     /// <summary>Saves a key for a connection (used by the Edit card and the self-test).</summary>
@@ -504,7 +504,7 @@ public sealed partial class SettingsWindow
         var right = U.Row(6, on, more); right.VerticalAlignment = VerticalAlignment.Top;
         DockPanel.SetDock(right, Avalonia.Controls.Dock.Right);
         row.Children.Add(icon); row.Children.Add(right); row.Children.Add(body);
-        return new Border { Background = CardBackground(0x14), CornerRadius = new CornerRadius(6), Padding = new Thickness(16, 10), Child = row };
+        return new Border { Classes = { "settingscard" }, Child = row };
     }
 
     public async Task AddToOllama(AiModel m, AiConnection ollama)

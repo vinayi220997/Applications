@@ -35,14 +35,19 @@ public sealed partial class SettingsWindow : Window
 
     readonly ContentControl _content = new();
     readonly StackPanel _nav = new() { Spacing = 2 };
-    readonly Dictionary<string, (Button Button, string Title, Func<Control> Build)> _pages = new();
+    readonly Dictionary<string, (Button Button, string Title, Func<Control> Build, Border Pill)> _pages = new();
     string _current = "";
     static LedgeSettings S => AppHost.Settings;
 
-    public SettingsWindow()
+    static IBrush CardBackground(byte alpha) => new SolidColorBrush(Color.FromArgb(alpha, 0x80, 0x80, 0x80));
+
+    public SettingsWindow() : this(indexOnly: false) { }
+
+    /// <summary><paramref name="indexOnly"/>: a hidden instance used only to build pages for "Find a setting".</summary>
+    SettingsWindow(bool indexOnly)
     {
         Title = "Settings - Ledge";
-        Width = 900; Height = 620;
+        Width = 1000; Height = 680;
         MinWidth = 640; MinHeight = 420;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Icon = App.Bar?.Icon;
@@ -53,7 +58,7 @@ public sealed partial class SettingsWindow : Window
         AddPage("ai", "AI Models", MaterialIconKind.CreationOutline, AiModelsPage);
         AddPage("storage", "Storage & permissions", MaterialIconKind.Harddisk, StoragePage);
         AddPage("about", "About & support", MaterialIconKind.InformationOutline, AboutPage);
-        _nav.Children.Add(new TextBlock { Text = "Tools", FontSize = 13, Opacity = 0.75, Margin = new Thickness(12, 14, 0, 4) });
+        _nav.Children.Add(new TextBlock { Text = "Tools", FontSize = 12, FontWeight = FontWeight.SemiBold, Margin = new Thickness(16, 14, 0, 6) }.Also(t => t.Classes.Add("secondary")));
         AddPage("clipboard", "Clipboard history", MaterialIconKind.ClipboardTextClockOutline, ClipboardPage);
         AddPage("deck", "Copy Deck", MaterialIconKind.CardsOutline, DeckPage);
         AddPage("selection", "Selected text", MaterialIconKind.FormatTextVariant, SelectionPage);
@@ -68,63 +73,251 @@ public sealed partial class SettingsWindow : Window
         AddPage("screenshot", "Screenshot", MaterialIconKind.MonitorScreenshot, ScreenshotPage);
         AddPage("ocr", "Screen text", MaterialIconKind.TextRecognition, OcrPage);
         AddPage("record", "Screen recording", MaterialIconKind.RecordRec, RecordingPage);
+        if (indexOnly) return;
 
-        var navHost = new Border
+        // Windows 11 window: Mica backdrop and content drawn into the title bar (system caption buttons stay).
+        TransparencyLevelHint = new[] { WindowTransparencyLevel.Mica, WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.None };
+        Background = Brushes.Transparent;
+        ExtendClientAreaToDecorationsHint = true;
+        ExtendClientAreaChromeHints = Avalonia.Platform.ExtendClientAreaChromeHints.PreferSystemChrome;
+        ExtendClientAreaTitleBarHeightHint = TitleBarHeight;
+
+        _search = new TextBox
         {
-            Width = 260,
-            Padding = new Thickness(8, 12, 8, 8),
-            Child = new ScrollViewer { Content = _nav, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled },
+            Watermark = "Find a setting",
+            Height = 34, VerticalContentAlignment = VerticalAlignment.Center,
+            InnerRightContent = U.Icon(MaterialIconKind.Magnify, 16).Also(i => { i.Margin = new Thickness(0, 0, 10, 0); i.Opacity = 0.7; }),
+            Margin = new Thickness(4, 4, 4, 8),
         };
-        var root = new DockPanel();
+        Avalonia.Automation.AutomationProperties.SetName(_search, "Find a setting");
+        _search.Res(TextBox.BackgroundProperty, "LedgeSearchBackground");
+        _searchResults = new StackPanel { Spacing = 2 };
+        _searchPopup = new Popup
+        {
+            PlacementTarget = _search, Placement = PlacementMode.BottomEdgeAlignedLeft, IsLightDismissEnabled = true,
+            Child = new Border
+            {
+                CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Padding = new Thickness(4), MinWidth = 320, MaxWidth = 460,
+                BoxShadow = BoxShadows.Parse("0 8 16 0 #40000000"),
+                Child = new ScrollViewer { Content = _searchResults, MaxHeight = 420, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled },
+            }.Res(Border.BackgroundProperty, "LedgeSolidBackground").Res(Border.BorderBrushProperty, "LedgeCardStroke"),
+        };
+        _search.TextChanged += (_, _) => U.Safe(ShowSearchResults);
+        _search.KeyDown += (_, e) =>
+        {
+            if (e.Key == Avalonia.Input.Key.Enter && LastSearch.Count > 0) { GoTo(LastSearch[0]); e.Handled = true; }
+            else if (e.Key == Avalonia.Input.Key.Escape) { _search.Text = ""; _searchPopup.IsOpen = false; e.Handled = true; }
+            else if (e.Key == Avalonia.Input.Key.Down && _searchResults.Children.FirstOrDefault() is Button first) { first.Focus(); e.Handled = true; }
+        };
+
+        var navHost = new DockPanel { Width = NavWidth, Margin = new Thickness(4, 0, 4, 0) };
+        var searchHost = new Panel { Children = { _search, _searchPopup } };
+        DockPanel.SetDock(searchHost, Avalonia.Controls.Dock.Top);
+        navHost.Children.Add(searchHost);
+        navHost.Children.Add(new ScrollViewer { Content = _nav, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Padding = new Thickness(0, 0, 0, 8) });
+
+        // content layer: lighter surface over Mica with a hairline edge and a rounded top-left corner, like WinUI's NavigationView
+        _layer = new Border
+        {
+            CornerRadius = new CornerRadius(8, 0, 0, 0), BorderThickness = new Thickness(1, 1, 0, 0), Child = _content,
+        }.Res(Border.BackgroundProperty, "LedgeLayerBackground").Res(Border.BorderBrushProperty, "LedgeLayerStroke");
+
+        var body = new DockPanel();
         DockPanel.SetDock(navHost, Avalonia.Controls.Dock.Left);
-        root.Children.Add(navHost);
-        root.Children.Add(new Border { Background = CardBackground(0x0C), CornerRadius = new CornerRadius(8, 0, 0, 0), Child = _content });
-        Content = root;
+        body.Children.Add(navHost);
+        body.Children.Add(_layer);
+
+        var root = new DockPanel();
+        var titleBar = BuildTitleBar();
+        DockPanel.SetDock(titleBar, Avalonia.Controls.Dock.Top);
+        root.Children.Add(titleBar);
+        root.Children.Add(body);
+        _rootPanel = new Border { Child = root };
+        Content = _rootPanel;
+        UpdateBackdrop();
+        KeyDown += (_, e) =>
+        {
+            var ctrl = e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Control);
+            if ((ctrl && e.Key == Avalonia.Input.Key.F) || e.Key == Avalonia.Input.Key.F3) { _search.Focus(); _search.SelectAll(); e.Handled = true; }
+            else if (e.Key == Avalonia.Input.Key.BrowserBack || (e.KeyModifiers == Avalonia.Input.KeyModifiers.Alt && e.Key == Avalonia.Input.Key.Left)) { GoBack(); e.Handled = true; }
+        };
         Navigate(S.SettingsOpenLastPage && _pages.ContainsKey(S.LastSettingsPage) ? S.LastSettingsPage : "home");
+    }
+
+    public const double TitleBarHeight = 48;
+    const double NavWidth = 280;
+    readonly TextBox? _search;
+    readonly Popup? _searchPopup;
+    readonly StackPanel? _searchResults;
+    readonly Border? _layer;
+    readonly Border? _rootPanel;
+    Button? _back;
+    TextBlock? _titleText;
+    readonly Stack<string> _history = new();
+    bool _goingBack;
+    static List<SettingsSearchEntry>? _index;
+    [ThreadStatic] static List<SettingsSearchEntry>? _collect;
+    [ThreadStatic] static (string Id, string Title, string Section) _collectPage;
+
+    /// <summary>Results of the last "Find a setting" query (for the self-test and Enter).</summary>
+    public List<SettingsSearchEntry> LastSearch { get; private set; } = new();
+    public TextBox? SearchBox => _search;
+    public bool BackEnabled => _back?.IsEnabled == true;
+    public string CurrentPage => _current;
+    /// <summary>The selected navigation item's accent pill (for the self-test).</summary>
+    public Border? SelectionPill => _pages.TryGetValue(_current, out var p) ? p.Pill : null;
+
+    Control BuildTitleBar()
+    {
+        _back = new Button { Classes = { "titlebar" }, Content = U.Icon(MaterialIconKind.ArrowLeft, 16), IsEnabled = false, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 4, 0) };
+        ToolTip.SetTip(_back, "Back");
+        Avalonia.Automation.AutomationProperties.SetName(_back, "Back");
+        _back.Click += (_, _) => GoBack();
+        var icon = new Image { Width = 16, Height = 16, Margin = new Thickness(6, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
+        try { icon.Source = new Avalonia.Media.Imaging.Bitmap(Avalonia.Platform.AssetLoader.Open(new Uri("avares://Ledge/Assets/ledge.png"))); }
+        catch { icon.IsVisible = false; }
+        _titleText = new TextBlock { Text = "Settings", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        var version = new TextBlock { Text = AppHost.Version, FontSize = 12, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center }.Also(t => t.Classes.Add("secondary"));
+        var bar = new Border
+        {
+            Height = TitleBarHeight, Background = Brushes.Transparent,
+            Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { _back, icon, _titleText, version } },
+        };
+        // dragging the empty title bar moves the window; double-click maximizes (where the system doesn't already do it)
+        bar.PointerPressed += (_, e) =>
+        {
+            if (!e.GetCurrentPoint(bar).Properties.IsLeftButtonPressed || e.Source is not (Border or StackPanel or TextBlock or Image)) return;
+            if (e.ClickCount == 2) WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+            else BeginMoveDrag(e);
+        };
+        return bar;
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == ActualTransparencyLevelProperty || change.Property == ActualThemeVariantProperty) UpdateBackdrop();
+    }
+
+    /// <summary>Mica shows through on Windows 11; elsewhere the WinUI solid background (#F3F3F3 / #202020) is used.</summary>
+    void UpdateBackdrop()
+    {
+        if (_rootPanel == null) return;
+        if (Win11.HasMica(this)) _rootPanel.Background = Brushes.Transparent;
+        else _rootPanel.Res(Border.BackgroundProperty, "LedgeSolidBackground");
+    }
+
+    public bool HasMica => Win11.HasMica(this);
+
+    /// <summary>What Alt+Left / the Back button does (for the self-test).</summary>
+    public void KeyDownBack() => GoBack();
+
+    void GoBack()
+    {
+        if (_history.Count == 0) return;
+        _goingBack = true;
+        try { Navigate(_history.Pop()); } finally { _goingBack = false; }
     }
 
     void AddPage(string id, string title, MaterialIconKind icon, Func<Control> build)
     {
-        var b = new Button
-        {
-            Content = U.Row(12, U.Icon(icon, 16), new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center }),
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Left,
-            Background = Brushes.Transparent, BorderThickness = new Thickness(0),
-            Padding = new Thickness(12, 8), CornerRadius = new CornerRadius(4),
-        };
+        // WinUI NavigationViewItem: a 3×16 accent pill on the left of the selected item, 16 px icon, 14 px text
+        var pill = new Border { Width = 3, Height = 16, CornerRadius = new CornerRadius(1.5), VerticalAlignment = VerticalAlignment.Center, Opacity = 0 }
+            .Res(Border.BackgroundProperty, "LedgeAccentIndicator");
+        var iconCtl = U.Icon(icon, 16);
+        iconCtl.Margin = new Thickness(13, 0, 14, 0);
+        var text = new TextBlock { Text = title, FontSize = 14, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        var row = new DockPanel { Children = { pill, iconCtl, text } };
+        DockPanel.SetDock(pill, Avalonia.Controls.Dock.Left);
+        DockPanel.SetDock(iconCtl, Avalonia.Controls.Dock.Left);
+        var b = new Button { Content = row, Classes = { "nav" } };
+        Avalonia.Automation.AutomationProperties.SetName(b, title);
         b.Click += (_, _) => Navigate(id);
-        _pages[id] = (b, title, build);
+        _pages[id] = (b, title, build, pill);
         _nav.Children.Add(b);
     }
 
     public void Navigate(string id)
     {
         if (!_pages.TryGetValue(id, out var page)) return;
+        if (!_goingBack && _current.Length > 0 && _current != id) _history.Push(_current);
+        if (_back != null) _back.IsEnabled = _history.Count > 0;
         _current = id;
         if (S.LastSettingsPage != id) { S.LastSettingsPage = id; S.Save(); }
         foreach (var (key, p) in _pages)
         {
-            p.Button.Background = key == id ? CardBackground(0x22) : Brushes.Transparent;
-            p.Button.FontWeight = key == id ? FontWeight.SemiBold : FontWeight.Normal;
+            var on = key == id;
+            p.Button.Classes.Set("selected", on);
+            p.Button.FontWeight = on ? FontWeight.SemiBold : FontWeight.Normal;
+            p.Pill.Opacity = on ? 1 : 0;
         }
         Control body;
         try { body = page.Build(); }
         catch (Exception ex) { Log.Error("settings page " + id, ex); body = U.Text("This page failed to open: " + ex.Message); }
-        _content.Content = new ScrollViewer
+        var header = new TextBlock { Text = page.Title, FontSize = 28, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 0, 0, 16) };
+        var content = new StackPanel { Margin = new Thickness(36, 28, 36, 36), Spacing = 4, MaxWidth = 1000, Children = { header, body } };
+        _content.Content = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = Motion.In(content, 0, 16) };
+    }
+
+    // ------------------------------------------------------------------ Find a setting
+
+    /// <summary>Every page and card title, built once from a hidden Settings instance (nothing is saved or shown).</summary>
+    public static List<SettingsSearchEntry> SearchIndex()
+    {
+        if (_index != null) return _index;
+        var list = new List<SettingsSearchEntry>();
+        var w = new SettingsWindow(indexOnly: true);
+        var lastPage = S.LastSettingsPage;
+        foreach (var (id, p) in w._pages)
         {
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Content = new StackPanel
-            {
-                Margin = new Thickness(28, 20, 28, 28), Spacing = 6, MaxWidth = 900,
-                Children = { new TextBlock { Text = page.Title, FontSize = 26, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 0, 0, 12) }, body },
-            },
-        };
+            list.Add(new SettingsSearchEntry(id, p.Title, p.Title));
+            _collect = list; _collectPage = (id, p.Title, "");
+            try { p.Build(); } catch (Exception ex) { Log.Error("settings index " + id, ex); }
+            finally { _collect = null; }
+        }
+        S.LastSettingsPage = lastPage;
+        try { w.Close(); } catch { }
+        return _index = list;
+    }
+
+    void ShowSearchResults()
+    {
+        if (_search == null || _searchResults == null || _searchPopup == null) return;
+        var q = _search.Text ?? "";
+        LastSearch = SettingsSearch.Find(SearchIndex(), q, 10);
+        _searchResults.Children.Clear();
+        if (q.Trim().Length == 0) { _searchPopup.IsOpen = false; return; }
+        if (LastSearch.Count == 0) _searchResults.Children.Add(new TextBlock { Text = "No results. Try other words.", Margin = new Thickness(12, 10), FontSize = 13 }.Also(t => t.Classes.Add("secondary")));
+        foreach (var r in LastSearch)
+        {
+            var lines = U.Col(0, new TextBlock { Text = r.Title, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis });
+            var where = r.Title == r.PageTitle ? "Settings page" : string.IsNullOrEmpty(r.Section) ? r.PageTitle : $"{r.PageTitle} › {r.Section}";
+            lines.Children.Add(new TextBlock { Text = where, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis }.Also(t => t.Classes.Add("secondary")));
+            var b = new Button { Classes = { "nav" }, Content = lines, Padding = new Thickness(12, 6), HorizontalAlignment = HorizontalAlignment.Stretch };
+            var target = r;
+            b.Click += (_, _) => GoTo(target);
+            _searchResults.Children.Add(b);
+        }
+        _searchPopup.IsOpen = true;
+    }
+
+    /// <summary>Opens the result's page and scrolls its card into view with a short accent highlight.</summary>
+    public void GoTo(SettingsSearchEntry r)
+    {
+        if (_searchPopup != null) _searchPopup.IsOpen = false;
+        Navigate(r.PageId);
+        if (r.Title == r.PageTitle) return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            var card = _content.GetLogicalDescendants<Border>().FirstOrDefault(b => b.Classes.Contains("settingscard") && b.Tag as string == r.Title);
+            if (card == null) return;
+            card.BringIntoView();
+            card.Res(Border.BorderBrushProperty, "LedgeAccentBrush");
+            DispatcherTimer.RunOnce(() => card.Res(Border.BorderBrushProperty, "LedgeCardStroke"), TimeSpan.FromSeconds(1.6));
+        }, DispatcherPriority.Background);
     }
 
     // ------------------------------------------------------------------ building blocks
-
-    static IBrush CardBackground(byte alpha) => new SolidColorBrush(Color.FromArgb(alpha, 0x80, 0x80, 0x80));
 
     static void Apply(bool hotkeys = false)
     {
@@ -132,18 +325,23 @@ public sealed partial class SettingsWindow : Window
         if (hotkeys) App.RegisterHotkey();
     }
 
-    static Control Header(string text) => new TextBlock { Text = text, FontSize = 14, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 14, 0, 4) };
+    static Control Header(string text)
+    {
+        if (_collect != null) _collectPage = (_collectPage.Id, _collectPage.Title, text);
+        return new TextBlock { Text = text, FontSize = 14, FontWeight = FontWeight.SemiBold, Margin = new Thickness(1, 22, 0, 6) };
+    }
 
-    /// <summary>One settings row: icon, title, description, and the control on the right.</summary>
+    /// <summary>One settings row (WinUI SettingsCard): icon, title, description, and the control on the right.</summary>
     static Control Card(MaterialIconKind icon, string title, string description, Control? control)
     {
-        var text = U.Col(1, new TextBlock { Text = title, FontSize = 14 });
-        if (!string.IsNullOrEmpty(description)) text.Children.Add(new TextBlock { Text = description, FontSize = 12, Opacity = 0.72, TextWrapping = TextWrapping.Wrap });
+        _collect?.Add(new SettingsSearchEntry(_collectPage.Id, _collectPage.Title, title, description ?? "", _collectPage.Section));
+        var text = U.Col(1, new TextBlock { Text = title, FontSize = 14, TextWrapping = TextWrapping.Wrap });
+        if (!string.IsNullOrEmpty(description)) text.Children.Add(new TextBlock { Text = description, FontSize = 12, TextWrapping = TextWrapping.Wrap }.Also(t => t.Classes.Add("secondary")));
         text.VerticalAlignment = VerticalAlignment.Center;
         var iconCtl = U.Icon(icon, 20);
-        iconCtl.Margin = new Thickness(0, 0, 16, 0);
+        iconCtl.Margin = new Thickness(2, 0, 18, 0);
         iconCtl.VerticalAlignment = VerticalAlignment.Center;
-        var row = new DockPanel { MinHeight = 44 };
+        var row = new DockPanel { MinHeight = 40 };
         DockPanel.SetDock(iconCtl, Avalonia.Controls.Dock.Left);
         row.Children.Add(iconCtl);
         if (control != null)
@@ -154,7 +352,7 @@ public sealed partial class SettingsWindow : Window
             row.Children.Add(control);
         }
         row.Children.Add(text);
-        return new Border { Background = CardBackground(0x14), CornerRadius = new CornerRadius(6), Padding = new Thickness(16, 10), Child = row };
+        return new Border { Classes = { "settingscard" }, Child = row, Tag = title };
     }
 
     static ToggleSwitch Switch(bool value, Action<bool> set, bool hotkeys = false)
@@ -237,6 +435,40 @@ public sealed partial class SettingsWindow : Window
         Header("Reset"),
         Card(MaterialIconKind.Restore, "Reset all settings", "Every setting goes back to its default. Your clipboard history, lists, screenshots and files stay", ResetAllButton()));
 
+    /// <summary>Swatch + list of accent colours (first entry follows Windows) + a hex box for any other colour.</summary>
+    static Control AccentPicker()
+    {
+        var swatch = new Border { Width = 24, Height = 24, CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Center }
+            .Res(Border.BackgroundProperty, "LedgeAccentBrush").Res(Border.BorderBrushProperty, "LedgeCardStroke");
+        var names = Win11.AccentChoices.Select(c => c.Name).Append("Custom").ToArray();
+        var index = S.AccentColor.Length == 0 ? 0 : Array.FindIndex(Win11.AccentChoices, c => c.Hex.Equals(S.AccentColor, StringComparison.OrdinalIgnoreCase));
+        if (index < 0) index = names.Length - 1;
+        var hex = U.Input("#RRGGBB", S.AccentColor.Length > 0 ? S.AccentColor : Win11.Hex(Win11.Accent));
+        hex.Width = 96;
+        hex.IsVisible = index == names.Length - 1;
+        Avalonia.Automation.AutomationProperties.SetName(hex, "Custom accent colour");
+        var combo = new ComboBox { ItemsSource = names, SelectedIndex = index, MinWidth = 200 };
+        Avalonia.Automation.AutomationProperties.SetName(combo, "Accent colour");
+        combo.SelectionChanged += (_, _) => U.Safe(() =>
+        {
+            var i = combo.SelectedIndex;
+            if (i < 0) return;
+            hex.IsVisible = i == names.Length - 1;
+            if (i < Win11.AccentChoices.Length) { S.AccentColor = Win11.AccentChoices[i].Hex; Apply(); }
+            else hex.Focus();
+        });
+        void Commit()
+        {
+            var v = LedgeSettings.NormalizeAccent(hex.Text);
+            if (v.Length == 0) { Toast.Show("Type a colour like #0078D4", error: true); return; }
+            if (v == S.AccentColor) return;
+            S.AccentColor = v; hex.Text = v; Apply();
+        }
+        hex.LostFocus += (_, _) => { if (hex.IsVisible) Commit(); };
+        hex.KeyDown += (_, e) => { if (e.Key == Avalonia.Input.Key.Enter) Commit(); };
+        return U.Row(8, swatch, combo, hex);
+    }
+
     static Button ResetAllButton()
     {
         var b = U.Btn("Reset…", () => { }, MaterialIconKind.Restore);
@@ -262,6 +494,8 @@ public sealed partial class SettingsWindow : Window
         return U.Col(6,
             Card(MaterialIconKind.ThemeLightDark, "App theme", "Select which app theme to display",
                 Choice(new[] { "Use system settings", "Dark", "Light" }, (int)S.Theme, i => S.Theme = (ThemeMode)i)),
+            Card(MaterialIconKind.Palette, "Accent colour", "Used for switches, buttons, the selected page and the bar's highlights. Follows Windows unless you pick one",
+                AccentPicker()),
             Card(MaterialIconKind.Blur, "Backdrop style", "Select the background style for the bar",
                 Choice(new[] { "Same as taskbar", "Acrylic", "Solid" }, (int)S.Backdrop, i => S.Backdrop = (Backdrop)i)),
             Card(MaterialIconKind.RoundedCorner, "Corner style", S.Floating ? "Corner roundness of the floating island" : "Select the corner style for the bar",

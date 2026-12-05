@@ -1,0 +1,2 @@
+c563f63d81c810ccb3f0837c83a51d091d57b96396c6f5896d355b8aceb34cfd  Ledge-Setup-2.6.0_UI1.exe
+e773efb9ab841907ad428a2b3eb4bf403917826ad9e3b951dc50f878cda4f51c  Ledge-2.6.0_UI1-portable.exe

@@ -126,7 +126,7 @@ public sealed class SidePanelWindow : Window
         ShowActive();
     }
 
-    void OnSettings() { ApplyTheme(); Place(); }
+    void OnSettings() { ApplyTheme(); Place(); RenderTabs(); }
 
     void OnGroupsChanged()
     {
@@ -243,7 +243,7 @@ public sealed class SidePanelWindow : Window
     public static MaterialIconKind GroupIcon(TabGroup g) =>
         Enum.TryParse<MaterialIconKind>(g.Icon, out var k) ? k : MaterialIconKind.FolderTableOutline;
 
-    static readonly IBrush Accent = new SolidColorBrush(Color.Parse("#FF0078D4"));
+    static IBrush Accent => new SolidColorBrush(Win11.Accent);
 
     void RenderTabs()
     {
@@ -302,7 +302,7 @@ public sealed class SidePanelWindow : Window
                 ToolTip.SetTip(badge, $"{group.Tools.Count} tools in this group");
                 row.Children.Insert(1, badge);
                 chrome.BorderThickness = new Thickness(2, 0, 0, 2);
-                chrome.BorderBrush = on ? Accent : new SolidColorBrush(Color.FromArgb(0x90, 0x00, 0x78, 0xD4));
+                chrome.BorderBrush = on ? Accent : new SolidColorBrush(Color.FromArgb(0x90, Win11.Accent.R, Win11.Accent.G, Win11.Accent.B));
                 chrome.Name = "GroupTab";
             }
             chrome.PointerReleased += (_, e) => { if (e.InitialPressMouseButton == MouseButton.Middle) { e.Handled = true; CloseTab(key); } };

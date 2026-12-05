@@ -4,7 +4,8 @@ One folder per version. Each holds the release notes (`README.md`), download pag
 
 | Version | Date | Installer | Portable | Notes |
 |---|---|---|---|---|
-| **2.6.0** | 2026-12-04 | [Ledge-Setup-2.6.0.exe](v2.6.0/Ledge-Setup-2.6.0.exe) | [Ledge-2.6.0-portable.exe](v2.6.0/Ledge-2.6.0-portable.exe) | [v2.6.0/](v2.6.0) |
+| **2.6.0_UI1** | 2026-12-04 | [Ledge-Setup-2.6.0_UI1.exe](v2.6.0_UI1/Ledge-Setup-2.6.0_UI1.exe) | [Ledge-2.6.0_UI1-portable.exe](v2.6.0_UI1/Ledge-2.6.0_UI1-portable.exe) | [v2.6.0_UI1/](v2.6.0_UI1) |
+| 2.6.0 | 2026-12-04 | [Ledge-Setup-2.6.0.exe](v2.6.0/Ledge-Setup-2.6.0.exe) | [Ledge-2.6.0-portable.exe](v2.6.0/Ledge-2.6.0-portable.exe) | [v2.6.0/](v2.6.0) |
 | **2.5.0** | 2026-12-04 | [Ledge-Setup-2.5.0.exe](v2.5.0/Ledge-Setup-2.5.0.exe) | [Ledge-2.5.0-portable.exe](v2.5.0/Ledge-2.5.0-portable.exe) | [v2.5.0/](v2.5.0) |
 | **2.4.0** | 2026-12-04 | [Ledge-Setup-2.4.0.exe](v2.4.0/Ledge-Setup-2.4.0.exe) | [Ledge-2.4.0-portable.exe](v2.4.0/Ledge-2.4.0-portable.exe) | [v2.4.0/](v2.4.0) |
 | **2.3.0** | 2026-12-04 | [Ledge-Setup-2.3.0.exe](v2.3.0/Ledge-Setup-2.3.0.exe) | [Ledge-2.3.0-portable.exe](v2.3.0/Ledge-2.3.0-portable.exe) | [v2.3.0/](v2.3.0) |

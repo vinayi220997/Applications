@@ -55,6 +55,7 @@ public sealed partial class BarWindow : Window
 
         Build();
         AppHost.SettingsChanged += () => { Build(); Dock(); };
+        Win11.AccentChanged += () => Avalonia.Threading.Dispatcher.UIThread.Post(Build);
         AppHost.Launcher.Changed += Build;
         AppHost.Tick += RefreshItems;
         AppHost.Activity.Used += _ => Avalonia.Threading.Dispatcher.UIThread.Post(() => ArrangeActive());
@@ -437,7 +438,7 @@ public sealed partial class BarWindow : Window
         return container;
     }
 
-    static IBrush Accent => new SolidColorBrush(Color.Parse("#3B82F6"));
+    static IBrush Accent => new SolidColorBrush(Win11.Accent);
 
     ContextMenu ToolMenu(Sill sill)
     {

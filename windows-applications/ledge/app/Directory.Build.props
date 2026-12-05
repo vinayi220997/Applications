@@ -4,6 +4,8 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <Version>2.6.0</Version>
+    <InformationalVersion>2.6.0_UI1</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Company>Ledge</Company>
     <Product>Ledge</Product>
     <Copyright>Ledge contributors</Copyright>

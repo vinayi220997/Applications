@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Themes.Fluent;
@@ -43,15 +44,23 @@ public sealed class App : Application
                 new Setter(FlyoutPresenter.MaxHeightProperty, 900d),
             },
         });
+        // UI1: cards use the WinUI card tokens (light/dark) and follow theme changes live.
         Styles.Add(new Style(x => x.OfType<Border>().Class("card"))
         {
-            Setters = { new Setter(Border.BackgroundProperty, new SolidColorBrush(Color.FromArgb(0x14, 0x80, 0x80, 0x80))) },
+            Setters =
+            {
+                new Setter(Border.BackgroundProperty, new DynamicResourceExtension("LedgeCardBackground")),
+                new Setter(Border.BorderBrushProperty, new DynamicResourceExtension("LedgeCardStroke")),
+                new Setter(Border.BorderThicknessProperty, new Thickness(1)),
+            },
         });
         // Cards inside popups get a soft hover highlight.
         Styles.Add(new Style(x => x.OfType<Border>().Class("card").Class(":pointerover"))
         {
-            Setters = { new Setter(Border.BackgroundProperty, new SolidColorBrush(Color.FromArgb(0x24, 0x80, 0x80, 0x80))) },
+            Setters = { new Setter(Border.BackgroundProperty, new DynamicResourceExtension("LedgeCardBackgroundHover")) },
         });
+        Win11Styles.Add(Styles);
+        Win11.Install(this);
         Styles.Add(new Style(x => x.OfType<Button>().Class("chip"))
         {
             Setters =
@@ -80,6 +89,7 @@ public sealed class App : Application
         {
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             AppHost.Start();
+            Win11.ApplyAccent();
             Bar = new BarWindow();
             if (AppHost.Platform is Platform.FallbackPlatform fp) fp.TopLevelProvider = () => Bar;
             Bar.Show();

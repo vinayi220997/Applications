@@ -2709,6 +2709,118 @@ public static class SelfTest
             w.Close();
             return "shown and closed";
         });
+        // ---- 2.6.0_UI1: Windows 11 look
+        await Step("UI1 Windows 11 Settings: title bar, nav pill, WinUI cards, backdrop", async () =>
+        {
+            SettingsWindow.ShowPage("general");
+            await Delay(1000);
+            var w = SettingsWindow.Current ?? throw new InvalidOperationException("not shown");
+            if (!w.ExtendClientAreaToDecorationsHint) throw new InvalidOperationException("content not extended into the title bar");
+            var pill = w.SelectionPill ?? throw new InvalidOperationException("no selection pill");
+            if (pill.Opacity < 0.99 || pill.Bounds.Height < 15) throw new InvalidOperationException($"pill not shown ({pill.Opacity}, {pill.Bounds})");
+            var cards = ((Control)w.Content!).GetLogicalDescendants<Border>().Where(b => b.Classes.Contains("settingscard")).ToList();
+            if (cards.Count < 8) throw new InvalidOperationException($"only {cards.Count} WinUI cards");
+            if (cards[0].BorderThickness != new Thickness(1) || cards[0].CornerRadius != new CornerRadius(4)) throw new InvalidOperationException("card stroke/corners not WinUI");
+            var root = (Border)w.Content!;
+            var backdrop = w.HasMica ? "Mica" : root.Background is Avalonia.Media.ISolidColorBrush sb ? "solid " + sb.Color : "none";
+            if (!w.HasMica && backdrop == "none") throw new InvalidOperationException("no backdrop fallback");
+            var shots = new List<string>();
+            foreach (var variant in new[] { Avalonia.Styling.ThemeVariant.Light, Avalonia.Styling.ThemeVariant.Dark })
+            {
+                var prev = Application.Current!.RequestedThemeVariant;
+                Application.Current.RequestedThemeVariant = variant;
+                await Delay(500);
+                var name = $"settings-win11-{variant.ToString().ToLowerInvariant()}.png";
+                Shot((Visual)w.Content!, Path.Combine(outDir, name));
+                shots.Add(name);
+                Application.Current.RequestedThemeVariant = prev;
+            }
+            await Delay(300);
+            return $"title bar extended, pill {pill.Bounds.Width}×{pill.Bounds.Height}, {cards.Count} cards, backdrop {backdrop}, shots {string.Join(", ", shots)}";
+        });
+        await Step("UI1 Find a setting: typed search, result opens the page, Back returns", async () =>
+        {
+            SettingsWindow.ShowPage("general"); await Delay(800);
+            var w = SettingsWindow.Current ?? throw new InvalidOperationException("not shown");
+            var box = w.SearchBox ?? throw new InvalidOperationException("no search box");
+            var real = await RealClick(box, 300);
+            if (real && OperatingSystem.IsLinux())
+            {
+                using var proc = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("/usr/bin/xdotool", "type --delay 40 \"accent\"") { UseShellExecute = false })!;
+                await proc.WaitForExitAsync();
+                await Delay(700);
+            }
+            if ((box.Text ?? "") != "accent") { box.Text = "accent"; await Delay(500); }
+            var first = w.LastSearch.FirstOrDefault() ?? throw new InvalidOperationException("no results for 'accent'");
+            if (first.Title != "Accent colour" || first.PageId != "personalization") throw new InvalidOperationException($"first result {first.PageId}/{first.Title}");
+            Shot((Visual)w.Content!, Path.Combine(outDir, "settings-win11-search.png"));
+            if (OperatingSystem.IsLinux() && File.Exists("/usr/bin/import"))
+            {
+                // the results list is a popup (its own window), so take a real screen picture of it too
+                using var cap = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("/usr/bin/import", $"-window root \"{Path.Combine(outDir, "settings-win11-search-screen.png")}\"") { UseShellExecute = false })!;
+                await cap.WaitForExitAsync();
+            }
+            w.GoTo(first); await Delay(800);
+            if (w.CurrentPage != "personalization") throw new InvalidOperationException("opened " + w.CurrentPage);
+            if (!w.BackEnabled) throw new InvalidOperationException("Back not enabled");
+            box.Text = "keep awake"; await Delay(400);
+            var awake = w.LastSearch.FirstOrDefault()?.PageId;
+            box.Text = "zzzz nothing"; await Delay(300);
+            var none = w.LastSearch.Count;
+            box.Text = "";
+            w.KeyDownBack();
+            await Delay(500);
+            if (w.CurrentPage != "general") throw new InvalidOperationException("Back went to " + w.CurrentPage);
+            if (awake != "awake") throw new InvalidOperationException("'keep awake' → " + awake);
+            if (none != 0) throw new InvalidOperationException("nonsense query matched");
+            return $"{(real ? "typed with xdotool" : "text set")}: 'accent' → {first.PageTitle} › {first.Title}; 'keep awake' → awake; Back (Alt+Left) → general; {SettingsWindow.SearchIndex().Count} entries indexed";
+        });
+        await Step("UI1 accent colour: Windows accent, custom pick, live in Fluent controls", async () =>
+        {
+            Environment.SetEnvironmentVariable("LEDGE_TEST_ACCENT", "#8764B8");
+            AppHost.Settings.AccentColor = ""; AppHost.SaveSettings(); await Delay(300);
+            Avalonia.Media.Color Res() => Application.Current!.TryGetResource("SystemAccentColor", null, out var v) && v is Avalonia.Media.Color c ? c : default;
+            var sysSource = Win11.AccentSource; var sys = Res();
+            AppHost.Settings.AccentColor = "#e3008c"; AppHost.SaveSettings(); await Delay(500);
+            var custom = Res(); var customSource = Win11.AccentSource; var saved = AppHost.Settings.AccentColor;
+            SettingsWindow.ShowPage("personalization"); await Delay(900);
+            var w = SettingsWindow.Current ?? throw new InvalidOperationException("not shown");
+            var toggle = ((Control)w.Content!).GetLogicalDescendants<ToggleSwitch>().FirstOrDefault(t => t.IsChecked == true);
+            Shot((Visual)w.Content!, Path.Combine(outDir, "settings-win11-accent-pink.png"));
+            AppHost.Settings.AccentColor = ""; AppHost.SaveSettings();
+            Environment.SetEnvironmentVariable("LEDGE_TEST_ACCENT", null);
+            Win11.ApplyAccent();
+            await Delay(300);
+            if (sysSource != "windows" || sys != Avalonia.Media.Color.Parse("#8764B8")) throw new InvalidOperationException($"Windows accent not used: {sysSource} {sys}");
+            if (customSource != "custom" || custom != Avalonia.Media.Color.Parse("#E3008C") || saved != "#E3008C") throw new InvalidOperationException($"custom not applied: {customSource} {custom} '{saved}'");
+            if (toggle == null) throw new InvalidOperationException("no switch that is on to show the accent");
+            return $"Windows accent {Win11.Hex(sys)} used; custom #E3008C applied to SystemAccentColor (saved as {saved}); back to {Win11.AccentSource} {Win11.Hex(Win11.Accent)}";
+        });
+        await Step("UI1 clipboard history: long list is virtualized", async () =>
+        {
+            var h = AppHost.Clipboard;
+            var oldLimit = h.Limit;
+            h.Limit = 1000;
+            var added = new List<string>();
+            for (var i = 0; i < 400; i++)
+                added.Add(h.Add(new ClipItem { Kind = ClipKind.Text, Text = $"UI1 long list item {i:D3} " + new string('x', i % 40), Copied = DateTime.Now.AddHours(-3).AddMinutes(-i) }).Id);
+            await Delay(300);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var host = bar.ShowPanel("clipboard") ?? throw new InvalidOperationException("no panel");
+            await Delay(900);
+            var ms = sw.ElapsedMilliseconds;
+            var list = host.GetVisualDescendants().OfType<ItemsControl>().FirstOrDefault(i => i.ItemsPanelRoot is VirtualizingStackPanel) ?? throw new InvalidOperationException("no virtualized list");
+            var total = list.ItemCount;
+            var realized = list.ItemsPanelRoot!.Children.Count(c => c.IsVisible);
+            Shot(host, Path.Combine(outDir, "panel-clipboard-long.png"));
+            bar.OpenFlyout?.Hide();
+            foreach (var id in added) h.Remove(id);
+            h.Limit = oldLimit;
+            await Delay(300);
+            if (total < 390) throw new InvalidOperationException($"only {total} items listed");
+            if (realized > 60) throw new InvalidOperationException($"{realized} rows built for {total} items: not virtualized");
+            return $"{total} items in Earlier, {realized} rows built, panel open + 900 ms wait = {ms} ms";
+        });
         await Step("settings window", async () =>
         {
             SettingsWindow.ShowSingle();
