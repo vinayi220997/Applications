@@ -1,0 +1,174 @@
+# Ledge extensions
+
+Extensions add tools to the Ledge bar. Ledge 2.7 comes with three of them, and you can install more from a
+`.ledgeext` file without rebuilding Ledge.
+
+| Extension | Tool | What it does |
+|---|---|---|
+| Downloads (`ledge.downloads`) | Downloads | Shows Chrome and Edge downloads live: pause, resume, cancel, retry, open, show in folder |
+| Password Wallet (`ledge.wallet`) | Wallet | Encrypted password store with a master password, Chrome/Edge CSV import, auto-lock |
+| Secure Notes (`ledge.notes`) | Notes | Encrypted notes with pictures and hidden notes, locked by the Password Wallet |
+
+---
+
+## For users
+
+### Install an extension
+1. Open **Settings › Extensions**.
+2. Click **Install from file** and choose the `.ledgeext` file.
+3. Read the warning. A third-party extension runs inside Ledge with the same rights as Ledge itself, so install only
+   files you trust. Click **Install** to go on.
+4. The extension starts at once and its tool appears on the bar. If the bar is a smart bar, the tool is kept on it.
+
+You can also copy an extension folder (the folder with `extension.json` in it) into
+`%AppData%\Ledge\extensions\third-party\`. Ledge finds it on the next start, leaves it **off**, and tells you, so
+nothing you didn't choose ever runs.
+
+### Turn an extension on or off
+Settings › Extensions › the switch next to the extension. Turning it off stops it and takes its tools off the bar.
+Its data stays in `%AppData%\Ledge\extension-data\<id>\` and is there again when you turn it back on.
+
+### Change an extension's settings
+Settings › Extensions › open **<name> settings** under the extension.
+
+### Uninstall an extension
+Settings › Extensions › **Uninstall** (the bin button). Ledge stops the extension and deletes its folder. Its data
+folder is kept, so reinstalling brings your data back. Delete `%AppData%\Ledge\extension-data\<id>\` yourself to
+remove it for good (for the Wallet that means the encrypted wallet and its backups).
+
+The extensions that come with Ledge can be uninstalled the same way. **Restore extensions that came with Ledge** on the same page
+puts them back.
+
+### Downloads: connect Chrome or Edge
+The Downloads tool needs a small browser extension so it can see the browser's downloads:
+1. Open the Downloads tool on the bar, then **Browser setup › Connect browsers**. This registers Ledge with Chrome and
+   Edge for your Windows user (no admin rights needed).
+2. Click **Show browser extension folder**.
+3. In the browser, open `chrome://extensions` (Chrome) or `edge://extensions` (Edge), switch on **Developer mode**,
+   click **Load unpacked** and pick that folder.
+4. The Downloads tool shows "Connected to Chrome" (or Edge) within a few seconds.
+
+To disconnect a browser, remove the Ledge Downloads extension from it (`chrome://extensions` or `edge://extensions`).
+
+### Password Wallet and Secure Notes
+* The first time you open the Wallet you choose a master password (at least 10 characters, not a common one) and are
+  shown a **recovery key** once. Write it down: it is the only way in if you forget the master password. Ledge can't
+  recover either for you.
+* Import: in Chrome open Settings › Autofill and passwords › Google Password Manager › Settings › Export passwords;
+  in Edge open Settings › Profiles › Passwords › ⋯ › Export passwords. Then choose **Import** in the Wallet and pick
+  the file. The Wallet offers to overwrite and
+  delete the CSV afterwards, because it holds every password in plain text.
+* Copied passwords are kept out of clipboard history and the cloud clipboard and are cleared after 30 seconds.
+* The Wallet locks after 5 idle minutes, when Windows locks or sleeps, and when you click Lock.
+* Secure Notes uses the Wallet's lock: turn the Wallet on and unlock it to read notes. Hidden notes need the master
+  password again each time you show them.
+
+---
+
+## For developers
+
+An extension is a .NET 8 class library that references `Ledge.Sdk.dll`, plus an `extension.json`, zipped into a
+`.ledgeext` file. The sample in `extensions/samples/Tally` is a complete working example.
+
+### 1. Project
+```xml
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Ledge provides these at run time: compile against them but don't ship them -->
+    <Reference Include="Ledge.Sdk" HintPath="path\to\Ledge.Sdk.dll" Private="false" />
+    <PackageReference Include="Avalonia" Version="11.3.23" ExcludeAssets="runtime" PrivateAssets="all" />
+    <PackageReference Include="Material.Icons.Avalonia" Version="2.4.1" ExcludeAssets="runtime" PrivateAssets="all" />
+  </ItemGroup>
+</Project>
+```
+Inside the Ledge source tree, put the project under `extensions/` and the shared `Directory.Build.props` and
+`Directory.Build.targets` do all of this, and pack the `.ledgeext` after every build (set `<ExtensionId>`).
+
+Ledge shares its own copies of Ledge.Sdk, Avalonia, Material.Icons, SkiaSharp and the .NET libraries with every
+extension. Anything else your extension uses (other NuGet packages) goes in the package next to your DLL.
+
+### 2. extension.json
+```json
+{
+  "id": "sample.tally",
+  "name": "Tally counter",
+  "version": "1.0.0",
+  "publisher": "Ledge samples",
+  "description": "Counts things with one click.",
+  "assembly": "Sample.Tally.dll",
+  "entry": "Sample.Tally.TallyExtension",
+  "sdk": "1.0",
+  "tools": [ { "id": "tally", "title": "Tally", "icon": "Counter" } ],
+  "permissions": []
+}
+```
+* `id`: lower case `publisher.name`. It names the install and data folders.
+* `tools`: up to 10. Ledge uses them to place the tools on the bar before the extension starts. `icon` is a
+  [Material Design icon](https://pictogrammers.com/library/mdi/) name in PascalCase.
+* `permissions`: shown to the user before installing: `clipboard`, `network`, `files`, `browser`, `secrets`.
+* `sdk`: the Ledge.Sdk version you built against. Ledge refuses packages that need a newer SDK.
+
+### 3. Code
+```csharp
+public sealed class TallyExtension : ILedgeExtension
+{
+    IExtensionContext _ctx = null!;
+    internal TallyData Data = new();
+
+    public void Start(IExtensionContext context)
+    {
+        _ctx = context;
+        Data = _ctx.LoadData<TallyData>("tally");   // extension-data\sample.tally\tally.json
+        _ctx.AddTool(new TallyTool(this));
+        _ctx.AddSettingsPage(() => new TextBlock { Text = "Settings go here" });
+    }
+
+    public void Stop() => _ctx.SaveData("tally", Data);
+}
+
+sealed class TallyTool : ExtensionTool
+{
+    readonly TallyExtension _x;
+    public TallyTool(TallyExtension x) { _x = x; }
+    public override string Id => "tally";
+    public override string Title => "Tally";
+    public override string Icon => "Counter";
+    public override string? BarText => _x.Data.Count.ToString();
+    public override Control CreatePanel() => new Button { Content = "+1" };
+}
+```
+`IExtensionContext` also gives you: toasts, logging, file pickers that keep the panel open, opening links, a once a
+second `Tick`, idle time and session-lock events, DPAPI protection for tokens (`ProtectForUser`), secret-safe
+copying (`CopySecretAsync`), hiding a window from screen capture, native messaging with a Chrome/Edge extension
+(`OpenBrowserChannel`) and services shared between extensions (`ProvideService` / `GetService`, e.g. the Wallet's
+`ISecretVault`). See the XML comments in `Ledge.Sdk` (Contract.cs).
+
+Rules:
+* Everything runs on the UI thread. Do slow work with `Task.Run` and come back with `Dispatcher.UIThread.Post`.
+* Never write secrets to the log, to plain JSON or to temporary files. Use `ProtectForUser`, or `ISecretVault` for
+  data that should be locked with the Wallet.
+* An exception in `Start` turns the extension off with a message to the user; it does not stop Ledge.
+
+### 4. Package
+Zip the DLL (plus any extra DLLs and files) and `extension.json`, with `extension.json` at the root of the zip, and
+rename it to `<id>.ledgeext`. In the Ledge tree, `dotnet build` does it for you.
+
+Ledge refuses a package that: is over 200 MB, has more than 5,000 files, has a file path that leaves the folder,
+has no valid `extension.json`, or is missing the DLL it names.
+
+### 5. Test
+Install the `.ledgeext` from Settings › Extensions, or build into
+`%AppData%\Ledge\extensions\third-party\<id>\` and restart Ledge (then turn it on). Ledge's log is
+`%AppData%\Ledge\ledge.log`; `IExtensionContext.Log` writes there with your extension's id.
+
+### Folders
+| Path under `%AppData%\Ledge\` | What |
+|---|---|
+| `extensions\ledge\<id>\` | Extensions that come with Ledge (unpacked from Ledge.exe; updated when Ledge is) |
+| `extensions\third-party\<id>\` | Extensions you install |
+| `extensions\extensions.json` | Which extensions are on or off |
+| `extension-data\<id>\` | Each extension's own data, kept across updates and uninstalls |

@@ -1,0 +1,19 @@
+{
+  "version": "2.7.0",
+  "started": "2026-12-06T06:29:25.200939+00:00",
+  "finished": "2026-12-06T06:29:30.7139968+00:00",
+  "passed": 2,
+  "failed": 0,
+  "results": [
+    {
+      "Name": "platform",
+      "Passed": true,
+      "Detail": "Fallback (Unix), Unix 6.18.44.1252, .NET 8.0.34"
+    },
+    {
+      "Name": "2.7 after restart: extensions, spaces and sections come back as they were left; then put back",
+      "Passed": true,
+      "Detail": "after a real restart: sample extension running with its tool on the bar, Downloads still off, Wallet running, space and section layout kept, sample panel opens; then uninstalled and settings put back"
+    }
+  ]
+}
