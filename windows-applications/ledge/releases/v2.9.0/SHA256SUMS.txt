@@ -1,0 +1,3 @@
+5495b77ce4731be8b9423b80b6487721fd902c9817ca9bb6567d42091107f9ee  Ledge-Setup-2.9.0.exe
+b61ea1433a3558cc715f245b76aa19ebad8bd2aceb2ad9678f004c3cdfc839f7  Ledge-Setup-2.9.0-full.exe
+5db1d7f8b5175107d999677ef0d4cce80ff6a4ba0c601b17978ae7679ee0e003  Ledge-2.9.0-portable-full.zip
