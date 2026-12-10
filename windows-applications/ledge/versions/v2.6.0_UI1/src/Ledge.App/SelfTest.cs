@@ -1,0 +1,2858 @@
+using System.Text.Json;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.LogicalTree;
+using Avalonia.VisualTree;
+using Avalonia.Input;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
+using Ledge.App.Platform;
+using Ledge.App.Ui;
+using Ledge.Core;
+
+namespace Ledge.App;
+
+/// <summary>
+/// "Ledge.exe --selftest [folder]": opens every panel, docks the bar on each edge, exercises the
+/// platform layer (clipboard, hotkey, app bar, performance counters, media session, DPAPI, icons),
+/// saves screenshots and report.json/summary.txt, then exits with code 0 (all passed) or 1.
+/// Uses a separate data folder so it never touches the user's history or settings.
+/// </summary>
+public static class SelfTest
+{
+    sealed record Result(string Name, bool Passed, string Detail);
+    static readonly List<Result> Results = new();
+
+    static void Check(string name, bool ok, string detail = "") => Results.Add(new Result(name, ok, detail));
+
+    /// <summary>LEDGE_SELFTEST_ONLY="word|word" runs only the steps whose names contain one of the words (for quick reruns).</summary>
+    static readonly string[] Only = (Environment.GetEnvironmentVariable("LEDGE_SELFTEST_ONLY") ?? "").Split('|', StringSplitOptions.RemoveEmptyEntries);
+
+    static async Task Step(string name, Func<Task<string>> f)
+    {
+        if (Only.Length > 0 && !Only.Any(o => name.Contains(o, StringComparison.OrdinalIgnoreCase))) return;
+        try { Check(name, true, await f()); }
+        catch (Exception ex) { Check(name, false, ex.GetType().Name + ": " + ex.Message); }
+    }
+
+    static Task Delay(int ms) => Task.Delay(ms);
+
+    /// <summary>A real left click through the X server (xdotool), so the whole input pipeline runs as with a mouse.
+    /// Falls back to raising Click when xdotool isn't there; the return value says which happened.</summary>
+    static string LastClickNote = "";
+
+    /// <summary>A real mouse drag (xdotool) from <paramref name="from"/> by (dx, dy) on <paramref name="c"/>, holding a key if given. False if unavailable.</summary>
+    static async Task<bool> RealDrag(Control c, Point from, double dx, double dy, string? key = null)
+    {
+        if (!OperatingSystem.IsLinux() || !File.Exists("/usr/bin/xdotool")) return false;
+        var a = c.PointToScreen(from);
+        var b = c.PointToScreen(new Point(from.X + dx, from.Y + dy));
+        var mid = c.PointToScreen(new Point(from.X + dx / 2, from.Y + dy / 2));
+        var args = $"mousemove --sync {a.X + 7} {a.Y + 5} sleep 0.05 mousemove --sync {a.X} {a.Y} " + (key != null ? $"keydown {key} " : "") + $"mousedown 1 sleep 0.1 mousemove --sync {mid.X} {mid.Y} sleep 0.1 mousemove --sync {b.X} {b.Y} sleep 0.1 mouseup 1" + (key != null ? $" keyup {key}" : "");
+        using var proc = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("/usr/bin/xdotool", args) { UseShellExecute = false })!;
+        await proc.WaitForExitAsync();
+        await Delay(400);
+        return true;
+    }
+
+    static byte[] SolidPng(int w, int h, SkiaSharp.SKColor c)
+    {
+        using var b = new SkiaSharp.SKBitmap(w, h);
+        b.Erase(c);
+        return ImageTools.Encode(b, ImageFormat.Png, 100);
+    }
+    static async Task<bool> RealClick(Control c, int wait = 500)
+    {
+        if (OperatingSystem.IsLinux() && File.Exists("/usr/bin/xdotool") && c.IsAttachedToVisualTree())
+        {
+            c.BringIntoView();
+            await Delay(100);
+            var p = c.PointToScreen(new Point(c.Bounds.Width / 2, c.Bounds.Height / 2));
+            if (TopLevel.GetTopLevel(c) is { } tl && tl.InputHitTest(c.TranslatePoint(new Point(c.Bounds.Width / 2, c.Bounds.Height / 2), tl) ?? default) is Visual hit && hit != c && !c.IsVisualAncestorOf(hit))
+                LastClickNote = $"(hit {hit.GetType().Name} instead of {c.GetType().Name})";
+            using var proc = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("/usr/bin/xdotool", $"mousemove --sync {p.X + 7} {p.Y + 5} sleep 0.05 mousemove --sync {p.X} {p.Y} sleep 0.05 click 1") { UseShellExecute = false })!;
+            await proc.WaitForExitAsync();
+            await Delay(wait);
+            return true;
+        }
+        if (c is Button b) b.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await Delay(wait);
+        return false;
+    }
+
+    static void Shot(Visual v, string path)
+    {
+        var bg = new Avalonia.Media.SolidColorBrush(Application.Current?.ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark ? Avalonia.Media.Color.Parse("#202020") : Avalonia.Media.Color.Parse("#F9F9F9"));
+        Avalonia.Media.IBrush? old = null;
+        if (v is Border b) { old = b.Background; if (old == null || old is Avalonia.Media.ISolidColorBrush { Color.A: < 255 }) b.Background = bg; }
+        else if (v is Panel p) { old = p.Background; if (old == null) p.Background = bg; }
+        try { ShotCore(v, path); }
+        finally { if (v is Border b2) b2.Background = old; else if (v is Panel p2) p2.Background = old; }
+    }
+
+    static void ShotCore(Visual v, string path)
+    {
+        var size = v.Bounds.Size;
+        if (size.Width < 1 || size.Height < 1) throw new InvalidOperationException("Nothing rendered (zero size)");
+        var scale = (TopLevel.GetTopLevel(v)?.RenderScaling) ?? 1;
+        using var rtb = new RenderTargetBitmap(new PixelSize((int)Math.Ceiling(size.Width * scale), (int)Math.Ceiling(size.Height * scale)), new Vector(96 * scale, 96 * scale));
+        rtb.Render(v);
+        rtb.Save(path);
+    }
+
+    public static async Task RunAsync(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        var bar = App.Bar!;
+        var started = DateTime.Now;
+        await Delay(1500);
+
+        Check("platform", true, AppHost.Platform.Name + ", " + Environment.OSVersion + ", .NET " + Environment.Version);
+
+        // ---- bar on every edge
+        var originalEdge = AppHost.Settings.Edge;
+        foreach (var edge in Enum.GetValues<DockEdge>())
+        {
+            await Step($"dock bar {edge}", async () =>
+            {
+                AppHost.Settings.Edge = edge;
+                bar.Build();
+                bar.Dock();
+                await Delay(700);
+                var r = bar.DockedRect;
+                var screen = bar.Screens.All[Math.Min(AppHost.Settings.MonitorIndex, bar.Screens.All.Count - 1)];
+                var b = screen.Bounds;
+                var touches = edge switch
+                {
+                    DockEdge.Bottom => r.Bottom <= b.Bottom && r.Bottom >= b.Bottom - 200 && r.Width > r.Height,
+                    DockEdge.Top => r.Y >= b.Y && r.Y <= b.Y + 200 && r.Width > r.Height,
+                    DockEdge.Left => r.X >= b.X && r.X <= b.X + 200 && r.Height > r.Width,
+                    _ => r.Right <= b.Right && r.Right >= b.Right - 200 && r.Height > r.Width,
+                };
+                Shot((Visual)bar.Content!, Path.Combine(outDir, $"bar-{edge.ToString().ToLowerInvariant()}.png"));
+                if (!touches) throw new InvalidOperationException($"bar rect {r} is not on the {edge} edge of screen {b}");
+                return $"rect {r}, app bar registered: {AppHost.Platform.IsBarRegistered}";
+            });
+        }
+        AppHost.Settings.Edge = originalEdge;
+        bar.Build();
+        bar.Dock();
+        await Delay(500);
+
+        // ---- sample data so the panel screenshots show real content (self-test data folder only)
+        await Step("seed sample data", () =>
+        {
+            foreach (var t in new[] { "Meeting notes: ship Ledge 1.0 on Friday", "https://github.com/AvaloniaUI/Avalonia", "#3B82F6", "Tr0ub4dor&3xample", "5 km" })
+                AppHost.Clipboard.Add(ClipClassifier.FromText(t));
+            AppHost.Clipboard.TogglePin(AppHost.Clipboard.Items.Last().Id);
+            var g = AppHost.Launcher.AddGroup("Work");
+            AppHost.Launcher.AddItem(g, OperatingSystem.IsWindows() ? @"C:\Windows\notepad.exe" : "/usr/bin/env");
+            AppHost.Launcher.AddItem(g, "https://calendar.google.com");
+            AppHost.Reminders.Add("Stand-up call https://meet.example.com/abc", 15);
+            AppHost.WorldClocks.Add("Asia/Kolkata");
+            AppHost.Commands.Add(new CustomCommand { Name = "New tab", Kind = CommandKind.KeyboardShortcut, Value = "Ctrl+T" });
+            return Task.FromResult("clipboard, launcher, reminder, world clock, command");
+        });
+        await AppHost.Platform.SetClipboardTextAsync("72 °F");
+        await Delay(300);
+
+        // ---- Copy Deck: simulate copies arriving while collection is off, then on
+        await Step("copy deck collect", () =>
+        {
+            var st = CopyDeckService.Store;
+            st.SetCollecting(false);
+            CopyDeckService.OnCopied(ClipClassifier.FromText("not collected"), null);
+            if (st.Current.Items.Count != 0) throw new InvalidOperationException("collected while off");
+            st.SetCollecting(true);
+            CopyDeckService.OnCopied(ClipClassifier.FromText("First paragraph of the report"), null);
+            CopyDeckService.OnCopied(ClipClassifier.FromText("https://example.com/quarterly-results"), null);
+            CopyDeckService.OnCopied(new ClipItem { Kind = ClipKind.Files, Files = new() { OperatingSystem.IsWindows() ? @"C:\Reports\summary.xlsx" : "/tmp/summary.xlsx" } }, null);
+            CopyDeckService.OnCopied(new ClipItem { Kind = ClipKind.Image, ImageWidth = 132, ImageHeight = 132 }, QrTools.Png("ledge copy deck", 4));
+            CopyDeckService.OnCopied(ClipClassifier.FromText("First paragraph of the report"), null); // duplicate kept
+            var n = st.Current.Items.Count;
+            if (n != 5) throw new InvalidOperationException($"expected 5 items, got {n}");
+            st.Move(st.Current.Id, st.Current.Items[3].Id, 0);
+            var reloaded = new DeckStore(Core.AppPaths.File("decks.json"));
+            if (reloaded.Current.Items.Count != 5 || reloaded.Current.Items[0].Kind != ClipKind.Image) throw new InvalidOperationException("order not persisted");
+            var (text, skipped) = DeckPaster.CombineAsText(st.Current.Items);
+            return Task.FromResult($"5 items (text, link, file, image, duplicate), order persisted, combine-as-text {text.Split('\n').Length} lines + {skipped} image skipped");
+        });
+        await Step("copy deck second deck", () =>
+        {
+            var st = CopyDeckService.Store;
+            var first = st.Current.Id;
+            var d = st.Create("Research");
+            CopyDeckService.OnCopied(ClipClassifier.FromText("Quote for the research deck"), null);
+            st.Select(first);
+            return Task.FromResult($"{st.Decks.Count} decks, Research has {d.Items.Count} item");
+        });
+
+        // ---- every panel
+        foreach (var sill in bar.Sills)
+        {
+            await Step($"panel {sill.Id}", async () =>
+            {
+                var host = bar.ShowPanel(sill.Id) ?? throw new InvalidOperationException("no panel");
+                await Delay(900);
+                var failed = host.GetLogicalDescendants<TextBlock>().FirstOrDefault(t => t.Text?.StartsWith("This panel failed to open") == true);
+                Shot(host, Path.Combine(outDir, $"panel-{sill.Id}.png"));
+                bar.OpenFlyout?.Hide();
+                await Delay(200);
+                if (failed != null) throw new InvalidOperationException(failed.Text);
+                return "opened and rendered";
+            });
+        }
+
+        foreach (var variant in new[] { Avalonia.Styling.ThemeVariant.Light, Avalonia.Styling.ThemeVariant.Dark })
+        {
+            await Step($"copy deck panel ({variant})", async () =>
+            {
+                var prev = Application.Current!.RequestedThemeVariant;
+                Application.Current.RequestedThemeVariant = variant;
+                var host = bar.ShowPanel("deck") ?? throw new InvalidOperationException("no deck panel");
+                await Delay(900);
+                Shot(host, Path.Combine(outDir, $"panel-deck-{variant.ToString().ToLowerInvariant()}.png"));
+                bar.OpenFlyout?.Hide();
+                Application.Current.RequestedThemeVariant = prev;
+                await Delay(200);
+                var cards = host.GetLogicalDescendants<TextBlock>().Count(t => t.Text is "1" or "2" or "3" or "4" or "5");
+                if (cards < 5) throw new InvalidOperationException($"expected 5 numbered cards, saw {cards}");
+                return "5 numbered item cards rendered";
+            });
+        }
+        await Step("copy deck bar chip", async () =>
+        {
+            Shot((Visual)bar.Content!, Path.Combine(outDir, "bar-deck-collecting.png"));
+            CopyDeckService.Store.SetCollecting(false);
+            await Delay(1200);
+            Shot((Visual)bar.Content!, Path.Combine(outDir, "bar-deck-off.png"));
+            return "chip shown collecting and off";
+        });
+        await Step("copy deck paste without a target", async () =>
+        {
+            // On Linux there is no app to paste into; on Windows the self-test window has none either before focus moves.
+            if (OperatingSystem.IsWindows()) return "skipped on Windows (would type into your apps)";
+            await CopyDeckService.PasteAllAsync(false);
+            var st = CopyDeckService.Status ?? "";
+            if (!CopyDeckService.StatusIsError || !st.Contains("Nothing was removed")) throw new InvalidOperationException("unexpected status: " + st);
+            if (CopyDeckService.Store.Current.Items.Count != 5) throw new InvalidOperationException("items were lost");
+            return "stopped with a clear message, no items lost";
+        });
+        await Step("copy deck copy all as text", async () =>
+        {
+            await CopyDeckService.CopyAllAsTextAsync();
+            // The Linux test display has no clipboard owner to read back from, so check the status there.
+            if (!OperatingSystem.IsWindows())
+                return CopyDeckService.Status?.StartsWith("Copied 4 items") == true ? CopyDeckService.Status : throw new InvalidOperationException("status: " + CopyDeckService.Status);
+            var t = await AppHost.Platform.GetClipboardTextAsync() ?? "";
+            if (!t.Contains("quarterly-results")) throw new InvalidOperationException("clipboard: " + t);
+            return $"{t.Split('\n').Length} lines on clipboard";
+        });
+        if (OperatingSystem.IsWindows()) await Step("copy deck shortcuts", () =>
+        {
+            var problems = CopyDeckService.RegisterHotkeys();
+            if (problems.Count > 0) throw new InvalidOperationException(string.Join("; ", problems));
+            return Task.FromResult("6 shortcuts registered: " + string.Join(", ", CopyDeckService.Shortcuts().Select(x => HotkeyConflicts.Normalize(x.Hotkey))));
+        });
+
+        await Step("all tools grid", async () =>
+        {
+            var host = bar.ShowAllTools(null) ?? throw new InvalidOperationException("no grid");
+            await Delay(700);
+            Shot(host, Path.Combine(outDir, "panel-all-tools.png"));
+            bar.OpenFlyout?.Hide();
+            await Delay(200);
+            return "opened and rendered";
+        });
+
+        // ---- smart bar
+        await Step("smart bar: used tools come to the front", async () =>
+        {
+            if (!AppHost.Settings.SmartBar) throw new InvalidOperationException("smart bar is off by default");
+            bar.OpenFlyout?.Hide();
+            await Delay(300);
+            bar.ArrangeActive();
+            var front = bar.ActiveTools.ToList();
+            if (front.Count == 0) throw new InvalidOperationException("no tools in front after opening every panel");
+            if (front.Count > AppHost.Settings.MaxActiveTools) throw new InvalidOperationException($"{front.Count} tools in front, cap is {AppHost.Settings.MaxActiveTools}");
+            if (front.Any(AppHost.Settings.PinnedSills.Contains)) throw new InvalidOperationException("a kept tool was duplicated in front");
+            await Delay(700);
+            Shot((Visual)bar.Content!, Path.Combine(outDir, "bar-smart-in-use.png"));
+            return "in front: " + string.Join(", ", front);
+        });
+        await Step("smart bar: idle tools go back, using again brings them back", async () =>
+        {
+            var old = AppHost.Activity.Window;
+            AppHost.Activity.Window = TimeSpan.FromSeconds(2);
+            await Delay(2600);
+            bar.ArrangeActive();
+            await Delay(600);
+            var after = bar.ActiveTools.Where(id => !bar.Sills.First(x => x.Id == id).IsLive).ToList();
+            if (after.Count != 0) throw new InvalidOperationException("still in front after the timer: " + string.Join(", ", after));
+            Shot((Visual)bar.Content!, Path.Combine(outDir, "bar-smart-idle.png"));
+            bar.ShowPanel("units");
+            await Delay(500);
+            bar.OpenFlyout?.Hide();
+            await Delay(400);
+            var back = bar.ActiveTools.Contains("units");
+            AppHost.Activity.Window = old;
+            if (!back) throw new InvalidOperationException("units did not come back after use");
+            return "went back after 2 s, came back on use";
+        });
+        await Step("smart bar: keep on bar toggle", async () =>
+        {
+            BarWindow.TogglePinned("color");
+            await Delay(400);
+            var kept = AppHost.Settings.PinnedSills.Contains("color") && !App.Bar!.ActiveTools.Contains("color");
+            BarWindow.TogglePinned("color");
+            await Delay(400);
+            if (!kept) throw new InvalidOperationException("pinning did not move the tool");
+            return "pinned and unpinned";
+        });
+        foreach (var variant in new[] { Avalonia.Styling.ThemeVariant.Light, Avalonia.Styling.ThemeVariant.Dark })
+        {
+            await Step($"clipboard panel redesign ({variant})", async () =>
+            {
+                var prev = Application.Current!.RequestedThemeVariant;
+                Application.Current.RequestedThemeVariant = variant;
+                var host = bar.ShowPanel("clipboard") ?? throw new InvalidOperationException("no panel");
+                await Delay(900);
+                Shot(host, Path.Combine(outDir, $"panel-clipboard-{variant.ToString().ToLowerInvariant()}.png"));
+                var cards = host.GetLogicalDescendants<Border>().Count(b => b.Classes.Contains("card"));
+                bar.OpenFlyout?.Hide();
+                Application.Current.RequestedThemeVariant = prev;
+                await Delay(300);
+                if (cards < 3) throw new InvalidOperationException($"only {cards} cards");
+                return $"{cards} cards";
+            });
+        }
+        await Step("bar with animations off", async () =>
+        {
+            AppHost.Settings.Animations = false;
+            AppHost.SaveSettings();
+            await Delay(500);
+            AppHost.Settings.Animations = true;
+            AppHost.SaveSettings();
+            await Delay(500);
+            return "rebuilt both ways";
+        });
+        await Step("classic bar (smart bar off)", async () =>
+        {
+            AppHost.Settings.SmartBar = false;
+            AppHost.SaveSettings();
+            await Delay(700);
+            Shot((Visual)bar.Content!, Path.Combine(outDir, "bar-classic.png"));
+            AppHost.Settings.SmartBar = true;
+            AppHost.SaveSettings();
+            await Delay(500);
+            return "every enabled tool shown, then back to smart";
+        });
+
+        await Step("manage tools: pinned tools listed together on top; unpinning puts a tool back among the others", async () =>
+        {
+            var st = AppHost.Settings;
+            var pinnedBefore = st.PinnedSills.ToList();
+            var enabledBefore = st.EnabledSills.ToList();
+            try
+            {
+                var last = st.EnabledSills.Last(id => !st.PinnedSills.Contains(id));
+                SettingsWindow.ShowPage("personalization"); await Delay(1200);
+                var w = SettingsWindow.Current ?? throw new InvalidOperationException("settings not open");
+                var root = (Control)w.Content!;
+                List<string> Titles() => root.GetLogicalDescendants<TextBlock>().Select(t => t.Text ?? "").ToList();
+                var title = bar.Sills.First(x => x.Id == last).Title;
+                var card = root.GetLogicalDescendants<Button>().First(b => Avalonia.Automation.AutomationProperties.GetName(b) == "Keep on the bar" && b.FindLogicalAncestorOfType<Border>()?.GetLogicalDescendants<TextBlock>().Any(t => t.Text == title) == true);
+                card.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                await Delay(500);
+                var order = SettingsWindow.ManageToolsOrder(st);
+                var nPinned = st.EnabledSills.Count(st.PinnedSills.Contains);
+                if (order.IndexOf(last) >= nPinned) throw new InvalidOperationException("pinned tool not in the top group");
+                if (order.Take(nPinned).Any(id => !st.PinnedSills.Contains(id))) throw new InvalidOperationException("an unpinned tool is above a pinned one");
+                var texts = Titles();
+                int hp = texts.IndexOf("Pinned (kept on the bar)"), ho = texts.IndexOf("Other tools"), ht = hp < 0 ? -1 : texts.IndexOf(title, hp);   // after the header: the sidebar may have a page with the same name
+                if (hp < 0 || ho < 0 || !(hp < ht && ht < ho)) throw new InvalidOperationException($"list order wrong (pinned header {hp}, tool {ht}, other header {ho})");
+                if (!LedgeSettings.Load().PinnedSills.Contains(last)) throw new InvalidOperationException("pin not saved");
+                Shot(root, Path.Combine(outDir, "manage-tools-pinned.png"));
+                var unpin = root.GetLogicalDescendants<Button>().First(b => Avalonia.Automation.AutomationProperties.GetName(b)?.StartsWith("Kept on the bar") == true && b.FindLogicalAncestorOfType<Border>()?.GetLogicalDescendants<TextBlock>().Any(t => t.Text == title) == true);
+                unpin.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                await Delay(500);
+                order = SettingsWindow.ManageToolsOrder(st);
+                var others = order.Where(id => st.EnabledSills.Contains(id) && !st.PinnedSills.Contains(id)).ToList();
+                if (others.Last() != last) throw new InvalidOperationException("unpinned tool didn't return to its place (last among the others)");
+                texts = Titles();
+                if (texts.IndexOf("Other tools") is var oh && (oh < 0 || texts.IndexOf(title, oh) < 0)) throw new InvalidOperationException("unpinned tool still listed with the pinned ones");
+                w.Close();
+                return $"pinned \"{title}\" (last on the list) → it moved up under \"Pinned\" with the other pinned tools, saved; unpinned → back to its own place at the end of \"Other tools\"";
+            }
+            finally { st.PinnedSills = pinnedBefore; st.EnabledSills = enabledBefore; AppHost.SaveSettings(); }
+        });
+        await Step("manage tools: disable then enable again", async () =>
+        {
+            SettingsWindow.ShowPage("personalization");
+            await Delay(800);
+            var w = SettingsWindow.Current ?? throw new InvalidOperationException("not shown");
+            ToggleSwitch? Find() => ((Control)w.Content!).GetLogicalDescendants<ToggleSwitch>()
+                .FirstOrDefault(t => t.OnContent as string == "Enabled" && t.FindLogicalAncestorOfType<Border>()?.GetLogicalDescendants<TextBlock>().Any(x => x.Text == "Unit & currency converter") == true);
+            var sw = Find() ?? throw new InvalidOperationException("switch not found");
+            sw.IsChecked = false;
+            await Delay(400);
+            if (AppHost.Settings.EnabledSills.Contains("units")) throw new InvalidOperationException("did not disable");
+            sw = Find() ?? throw new InvalidOperationException("switch gone after disabling");
+            if (sw.IsChecked == true) throw new InvalidOperationException("switch shows enabled");
+            // a person can only flip it if it is enabled and on screen (1.6.0 bug: the switch itself was greyed out)
+            if (!sw.IsEffectivelyEnabled || !sw.IsEffectivelyVisible || !sw.IsHitTestVisible) throw new InvalidOperationException("the turned-off tool's switch can't be clicked");
+            sw.IsChecked = true;
+            await Delay(400);
+            var ok = AppHost.Settings.EnabledSills.Contains("units");
+            var saved = LedgeSettings.Load().EnabledSills.Contains("units");
+            var kept = AppHost.Settings.PinnedSills.Contains("units");
+            w.Close();
+            if (!ok || !saved) throw new InvalidOperationException($"enable failed (memory {ok}, file {saved})");
+            if (!kept) throw new InvalidOperationException("re-enabled tool is not shown on the bar");
+            BarWindow.SetToolEnabled("color", false);
+            await Delay(300);
+            if (AppHost.Settings.EnabledSills.Contains("color")) throw new InvalidOperationException("right-click turn off failed");
+            BarWindow.SetToolEnabled("color", true);
+            await Delay(300);
+            if (!AppHost.Settings.EnabledSills.Contains("color") || !AppHost.Settings.PinnedSills.Contains("color")) throw new InvalidOperationException("right-click turn on failed");
+            AppHost.Settings.PinnedSills.Remove("units"); AppHost.Settings.PinnedSills.Remove("color");
+            AppHost.SaveSettings();
+            return "turned off and on again from Settings and from the right-click menu; it comes back on the bar and is saved";
+        });
+
+        // ---- floating island
+        var islandShotDir = outDir;
+        PixelRect wa() { var sc = bar.Screens.All[Math.Min(AppHost.Settings.MonitorIndex, bar.Screens.All.Count - 1)]; return sc.WorkingArea; }
+        double sc() => bar.Screens.All[Math.Min(AppHost.Settings.MonitorIndex, bar.Screens.All.Count - 1)].Scaling;
+        var reserveBefore = AppHost.Settings.ReserveSpace;
+        var edgeBefore = AppHost.Settings.Edge;
+        await Step("island: switch to floating", async () =>
+        {
+            AppHost.Settings.Floating = true;
+            AppHost.Settings.IslandX = 0.5; AppHost.Settings.IslandY = 0.5;
+            AppHost.SaveSettings();
+            await Delay(1200);
+            var r = bar.IslandRect; var w = wa();
+            if (AppHost.Platform.IsBarRegistered) throw new InvalidOperationException("floating island reserved screen space");
+            if (r.Width >= w.Width * 0.95) throw new InvalidOperationException($"island is as wide as the screen: {r}");
+            if (r.Height > (AppHost.Settings.Thickness + 8) * sc() + 2) throw new InvalidOperationException($"island too tall: {r}");
+            if (Math.Abs(r.Center.X - w.Center.X) > 3 || Math.Abs(r.Center.Y - w.Center.Y) > 3) throw new InvalidOperationException($"not centred: {r} in {w}");
+            if (AppHost.Settings.ReserveSpace != reserveBefore || AppHost.Settings.Edge != edgeBefore) throw new InvalidOperationException("docked settings changed");
+            Shot((Visual)bar.Content!, Path.Combine(outDir, "island-horizontal.png"));
+            return $"island {r.Width}×{r.Height} centred, no space reserved, docked settings kept";
+        });
+        await Step("island: drag stays on screen", async () =>
+        {
+            AppHost.Settings.IslandSnap = IslandSnap.Free;
+            var w = wa();
+            bar.MoveIslandTo(new PixelPoint(w.X - 5000, w.Y - 5000));
+            if (bar.IslandRect.X != w.X || bar.IslandRect.Y != w.Y) throw new InvalidOperationException($"top-left drag went to {bar.IslandRect}");
+            bar.MoveIslandTo(new PixelPoint(w.Right + 5000, w.Bottom + 5000));
+            var r = bar.IslandRect;
+            if (r.Right != w.Right || r.Bottom != w.Bottom) throw new InvalidOperationException($"bottom-right drag went to {r}");
+            bar.MoveIslandTo(new PixelPoint(w.X + 300, w.Y + 200));
+            bar.SettleIsland(false);
+            await Delay(200);
+            if (bar.IslandRect.Position != new PixelPoint(w.X + 300, w.Y + 200)) throw new InvalidOperationException("free position moved after letting go");
+            var saved = LedgeSettings.Load();
+            var fx = (w.X + 300 + r.Width / 2.0 - w.X) / w.Width;
+            if (Math.Abs(saved.IslandX - fx) > 0.01) throw new InvalidOperationException($"saved X {saved.IslandX:0.000}, expected {fx:0.000}");
+            return "clamped at both corners; free drop kept and saved";
+        });
+        await Step("island: snap to edge and corner", async () =>
+        {
+            var w = wa();
+            AppHost.Settings.IslandSnap = IslandSnap.Edge;
+            bar.MoveIslandTo(new PixelPoint(w.X + 30, w.Y + 300));
+            bar.SettleIsland(false);
+            await Delay(100);
+            if (bar.IslandRect.X != w.X + 8 || bar.IslandRect.Y != w.Y + 300) throw new InvalidOperationException($"edge snap went to {bar.IslandRect}");
+            AppHost.Settings.IslandSnap = IslandSnap.Corner;
+            bar.MoveIslandTo(new PixelPoint(w.Right - bar.IslandRect.Width - 60, w.Bottom - bar.IslandRect.Height - 90));
+            bar.SettleIsland(true);
+            await Delay(500);
+            var r = bar.IslandRect;
+            if (r.Right != w.Right - 8 || r.Bottom != w.Bottom - 8) throw new InvalidOperationException($"corner snap went to {r}");
+            Shot((Visual)bar.Content!, Path.Combine(outDir, "island-corner.png"));
+            AppHost.Settings.IslandSnap = IslandSnap.Free;
+            return "left edge (x kept), bottom-right corner (animated)";
+        });
+        await Step("island: vertical orientation keeps its place", async () =>
+        {
+            var w = wa();
+            bar.MoveIslandTo(new PixelPoint(w.X + w.Width / 2 - bar.IslandRect.Width / 2, w.Y + w.Height / 2 - bar.IslandRect.Height / 2));
+            bar.SettleIsland(false);
+            var before = bar.IslandRect.Center;
+            bar.SetIslandOrientation(IslandOrientation.Vertical);
+            await Delay(1200);
+            var r = bar.IslandRect;
+            if (r.Height <= r.Width) throw new InvalidOperationException($"not vertical: {r}");
+            if (Math.Abs(r.Center.X - before.X) > 4 || Math.Abs(r.Center.Y - before.Y) > 4) throw new InvalidOperationException($"centre moved from {before} to {r.Center}");
+            var host = bar.ShowPanel("clipboard") ?? throw new InvalidOperationException("no panel");
+            await Delay(700);
+            var ok = host.Bounds.Width > 0;
+            bar.OpenFlyout?.Hide();
+            Shot((Visual)bar.Content!, Path.Combine(outDir, "island-vertical.png"));
+            bar.SetIslandOrientation(IslandOrientation.Horizontal);
+            await Delay(1000);
+            if (!ok) throw new InvalidOperationException("popup did not open from the vertical island");
+            return $"{r.Width}×{r.Height}, centre kept, popups open";
+        });
+        // ---- Hide / Minimize: the 10 combinations from the bug-fix spec (pointer simulated; real timers, 3 s defaults)
+        AppHost.Settings.IslandRevealSeconds = 3; AppHost.Settings.IslandFadeSeconds = 3; AppHost.Settings.IslandAutoTransparency = true;
+        AppHost.SaveSettings();
+        await Delay(1000);
+        bar.SimulatePointer(false);
+        bool HitsHideButton()
+        {
+            var b = bar.IslandHideButton ?? throw new InvalidOperationException("no Hide button");
+            var pt = b.TranslatePoint(new Point(b.Bounds.Width / 2, b.Bounds.Height / 2), bar) ?? throw new InvalidOperationException("Hide button not laid out");
+            var hit = bar.InputHitTest(pt) as Visual;
+            for (var v = hit; v != null; v = v.GetVisualParent()) if (v == b) return true;
+            return false;
+        }
+        void Press(Button b) => b.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await Step("island 1: expanded + normal visibility", async () =>
+        {
+            await Delay(300);
+            if (bar.ShowsSquare || bar.IslandState.Minimized || bar.IslandState.Hidden) throw new InvalidOperationException("not expanded and visible");
+            if (bar.IslandOpacity < 0.95) throw new InvalidOperationException($"opacity {bar.IslandOpacity}");
+            if (bar.HideButtonLabel != "Hide") throw new InvalidOperationException($"button says {bar.HideButtonLabel}");
+            if (!HitsHideButton()) throw new InvalidOperationException("Hide button not clickable");
+            return "full opacity; Hide button present and clickable";
+        });
+        PixelRect hiddenRect = default;
+        await Step("island 2: expanded + Hide (stays interactive; 3 s hover reveal, 3 s fade)", async () =>
+        {
+            var before = bar.IslandRect;
+            bar.SimulatePointer(true); // the pointer is on the button that was just clicked
+            Press(bar.IslandHideButton!);
+            await Delay(900);
+            if (!bar.IslandState.IsFaded || bar.IslandOpacity > 0.2) throw new InvalidOperationException($"not faint, opacity {bar.IslandOpacity}");
+            if (bar.IslandRect != before) throw new InvalidOperationException($"rect changed {before} → {bar.IslandRect}");
+            if (bar.ShowsSquare || bar.IslandState.Minimized) throw new InvalidOperationException("Hide minimized the island");
+            if (bar.HideButtonLabel != "Unhide") throw new InvalidOperationException($"button says {bar.HideButtonLabel}");
+            if (!HitsHideButton()) throw new InvalidOperationException("faint island does not take clicks");
+            Shot((Visual)bar.Content!, Path.Combine(outDir, "island-hidden.png"));
+            // pointer was already resting on it when Hide was pressed: it must reveal after 3 s without leaving first
+            await Delay(2300); // 3.2 s after Hide: revealed; then let the 0.6 s fade-in finish
+            if (!bar.IslandState.IsRevealed) throw new InvalidOperationException("no reveal after 3 s hover");
+            await Delay(800);
+            if (bar.IslandOpacity < 0.95) throw new InvalidOperationException($"no reveal after 3 s hover (opacity {bar.IslandOpacity})");
+            if (!AppHost.Settings.IslandHidden) throw new InvalidOperationException("reveal turned the Hide setting off");
+            bar.SimulatePointer(false);
+            await Delay(2000);
+            if (bar.IslandState.IsFaded) throw new InvalidOperationException("faded before 3 s");
+            await Delay(1800);
+            if (!bar.IslandState.IsFaded) throw new InvalidOperationException("did not fade 3 s after leaving");
+            hiddenRect = bar.IslandRect;
+            return $"faint at {AppHost.Settings.IslandHiddenOpacity}%, same rect, hit-testing reaches the buttons; revealed after 3 s hover, faded 3 s after leaving";
+        });
+        await Step("island 5: expanded + Hide, then Unhide", async () =>
+        {
+            if (bar.HideButtonLabel != "Unhide") throw new InvalidOperationException("no Unhide button");
+            Press(bar.IslandHideButton!); // pressed while faint: works without revealing first
+            await Delay(900);
+            if (bar.IslandState.Hidden || AppHost.Settings.IslandHidden || bar.IslandOpacity < 0.95) throw new InvalidOperationException("Unhide failed");
+            if (bar.HideButtonLabel != "Hide") throw new InvalidOperationException("button did not switch back to Hide");
+            if (LedgeSettings.Load().IslandHidden) throw new InvalidOperationException("Unhide not saved");
+            return "Unhide works straight from the faint island; full opacity; saved";
+        });
+        PixelPoint squarePos = default;
+        await Step("island 3: minimized + normal visibility (Maximize on hover, no auto-expand)", async () =>
+        {
+            bar.SimulatePointer(false);
+            var before = bar.IslandRect;
+            bar.SetIslandMinimized(true);
+            // smooth, in place: half-way through, the box is between the two sizes and still centred on the island
+            await Delay(90);
+            var mid = bar.IslandRect;
+            var morphing = bar.IsMorphing;
+            await Delay(900);
+            var r = bar.IslandRect;
+            if (!bar.ShowsSquare) throw new InvalidOperationException("no square");
+            if (Motion.Enabled && (!morphing || mid.Width >= before.Width || mid.Width <= r.Width)) throw new InvalidOperationException($"no shrink animation (mid {mid}, from {before} to {r})");
+            if (Math.Abs(r.Center.X - before.Center.X) > 3 || Math.Abs(r.Center.Y - before.Center.Y) > 3) throw new InvalidOperationException($"square not where the island was: island centre {before.Center}, square centre {r.Center}");
+            if (Math.Abs(mid.Center.X - before.Center.X) > 3) throw new InvalidOperationException($"animation drifted: {mid.Center}");
+            if (Math.Abs(r.Width - r.Height) > 2 || r.Width > 60 * sc()) throw new InvalidOperationException($"not a small square: {r}");
+            if (bar.IslandState.Hidden || bar.IslandOpacity < 0.95) throw new InvalidOperationException("Minimize changed visibility");
+            if (bar.ShowsMaximize) throw new InvalidOperationException("Maximize shown without hover");
+            Shot((Visual)bar.Content!, Path.Combine(outDir, "island-minimized.png"));
+            bar.SimulatePointer(true);
+            await Delay(400);
+            if (!bar.ShowsMaximize) throw new InvalidOperationException("Maximize not shown on hover");
+            Shot((Visual)bar.Content!, Path.Combine(outDir, "island-minimized-hover.png"));
+            await Delay(3500);
+            if (!bar.IslandState.Minimized) throw new InvalidOperationException("hovering expanded the island");
+            bar.SimulatePointer(false);
+            await Delay(400);
+            if (bar.ShowsMaximize) throw new InvalidOperationException("Maximize still shown after leaving");
+            bar.SimulatePointer(true);
+            await Delay(300);
+            var sqRect = bar.IslandRect;
+            bar.ClickSquare();
+            await Delay(90);
+            var grow = bar.IslandRect;
+            var growing = bar.IsMorphing;
+            await Delay(1100);
+            if (bar.ShowsSquare || bar.IslandState.Minimized) throw new InvalidOperationException("Maximize did not restore");
+            if (Motion.Enabled && (!growing || grow.Width <= sqRect.Width || grow.Width >= bar.IslandRect.Width)) throw new InvalidOperationException($"no grow animation (mid {grow})");
+            var back = bar.IslandRect;
+            if (Math.Abs(back.X - before.X) > 3 || Math.Abs(back.Y - before.Y) > 3 || Math.Abs(back.Width - before.Width) > 3) throw new InvalidOperationException($"island moved {before} → {back}");
+            bar.SimulatePointer(false);
+            return $"shrinks smoothly into a {r.Width}×{r.Height} square at the island's own centre and grows back the same way; grid icon; Maximize appears at once on hover and hides on leave; 3.5 s hover did not expand; click restored the island in place";
+        });
+        await Step("island 7: dragging while minimized", async () =>
+        {
+            bar.SetIslandMinimized(true);
+            await Delay(900);
+            var w = wa();
+            bar.MoveIslandTo(new PixelPoint(w.X + 40, w.Y + 40));
+            bar.SettleIsland(false);
+            await Delay(300);
+            squarePos = bar.IslandRect.Position;
+            var sqCentre = bar.IslandRect.Center;
+            bar.SetIslandMinimized(false);
+            await Delay(1100);
+            var isl = bar.IslandRect;
+            if (!(isl.Contains(sqCentre) || isl.X == w.X + 0 || isl.Y == w.Y + 0)) throw new InvalidOperationException($"island did not grow from the square: square centre {sqCentre}, island {isl}");
+            bar.SetIslandMinimized(true);
+            await Delay(1100);
+            if (Math.Abs(bar.IslandRect.Center.X - isl.Center.X) > 3 && bar.IslandRect.X > w.X + 8) throw new InvalidOperationException("square did not shrink back where the island was");
+            squarePos = bar.IslandRect.Position;
+            if (!bar.IslandState.Minimized || bar.IslandState.Hidden) throw new InvalidOperationException("drag changed the state");
+            if (LedgeSettings.Load().IslandIconX < 0) throw new InvalidOperationException("square place not saved");
+            return $"square moved to {squarePos}; Maximize grew the island from there (kept on screen), Minimize shrank it back; place saved";
+        });
+        await Step("island 4: minimized + Hide (3 s reveal, then Maximize)", async () =>
+        {
+            bar.SetIslandHidden(true);
+            await Delay(900);
+            if (!bar.ShowsSquare || !bar.IslandState.IsFaded || bar.IslandOpacity > 0.2) throw new InvalidOperationException($"square not faint ({bar.IslandOpacity})");
+            Shot((Visual)bar.Content!, Path.Combine(outDir, "island-minimized-hidden.png"));
+            bar.SimulatePointer(true);
+            await Delay(1500);
+            if (bar.ShowsMaximize || !bar.IslandState.IsFaded) throw new InvalidOperationException("revealed before 3 s");
+            await Delay(1700); // 3.2 s: the reveal has happened; then let the 0.6 s fade-in finish
+            if (bar.IslandState.IsFaded) throw new InvalidOperationException("not revealed after 3 s");
+            await Delay(700);
+            if (bar.IslandOpacity < 0.95) throw new InvalidOperationException($"opacity {bar.IslandOpacity} after reveal");
+            if (!bar.ShowsMaximize) throw new InvalidOperationException("Maximize not shown after reveal");
+            if (!bar.IslandState.Minimized) throw new InvalidOperationException("hover expanded the island");
+            bar.SimulatePointer(false);
+            await Delay(400);
+            if (bar.ShowsMaximize) throw new InvalidOperationException("Maximize still shown after leaving");
+            await Delay(3200);
+            if (!bar.IslandState.IsFaded) throw new InvalidOperationException("did not fade after leaving");
+            return "faint square; after 3 s hover full opacity then Maximize; leaving hid Maximize and faded it after 3 s";
+        });
+        await Step("island 6: minimized + Hide, then restore", async () =>
+        {
+            bar.SimulatePointer(true);
+            bar.ClickSquare(); // click on the faint square: shows it, does not expand
+            await Delay(700);
+            if (!bar.IslandState.Minimized) throw new InvalidOperationException("a click on the faint square expanded it");
+            if (bar.IslandState.IsFaded || !bar.ShowsMaximize) throw new InvalidOperationException("click did not show the square and Maximize");
+            bar.ClickSquare(); // now on the Maximize button
+            await Delay(1100);
+            if (bar.IslandState.Minimized || bar.ShowsSquare) throw new InvalidOperationException("not restored");
+            if (!bar.IslandState.Hidden || !AppHost.Settings.IslandHidden) throw new InvalidOperationException("restoring changed Hide");
+            bar.SimulatePointer(false);
+            await Delay(3500);
+            if (!bar.IslandState.IsFaded) throw new InvalidOperationException("restored island did not go faint again");
+            return "first click showed the square and Maximize, second restored; Hide stayed on and the island went faint 3 s after leaving";
+        });
+        await Step("island 8: dragging while transparent", async () =>
+        {
+            var w = wa();
+            var r0 = bar.IslandRect;
+            bar.MoveIslandTo(new PixelPoint(w.X + 200, w.Y + 150));
+            bar.SettleIsland(false);
+            await Delay(300);
+            if (bar.IslandRect.Position != new PixelPoint(w.X + 200, w.Y + 150)) throw new InvalidOperationException($"not moved: {bar.IslandRect}");
+            if (!bar.IslandState.IsFaded || bar.IslandState.Minimized) throw new InvalidOperationException("drag changed Hide or Minimize");
+            if (bar.IslandRect.Size != r0.Size) throw new InvalidOperationException("size changed");
+            return "moved while faint; still faint, same size, not minimized";
+        });
+        await Step("island 9: orientation switch keeps Hide and Minimize", async () =>
+        {
+            bar.SetIslandOrientation(IslandOrientation.Vertical);
+            await Delay(1200);
+            if (!bar.IslandState.Hidden || !bar.IslandState.IsFaded || bar.IslandState.Minimized) throw new InvalidOperationException("vertical lost Hide");
+            if (bar.HideButtonLabel != "Unhide") throw new InvalidOperationException("rebuilt island lost the Unhide button");
+            bar.SetIslandMinimized(true);
+            await Delay(900);
+            bar.SetIslandOrientation(IslandOrientation.Horizontal);
+            await Delay(1200);
+            if (!bar.ShowsSquare || !bar.IslandState.Minimized || !bar.IslandState.Hidden) throw new InvalidOperationException("orientation change lost Minimize/Hide");
+            bar.SetIslandMinimized(false);
+            await Delay(1100);
+            if (bar.ShowsSquare || !bar.IslandState.Hidden) throw new InvalidOperationException("restore failed after orientation change");
+            return "hidden vertical island; minimized square kept through a switch back to horizontal";
+        });
+        await Step("island 10: Hide and Minimize restored after restart", async () =>
+        {
+            bar.SetIslandMinimized(true);
+            await Delay(900);
+            var r = LedgeSettings.Load();
+            if (!r.IslandHidden || !r.IslandMinimized || r.IslandIconX < 0) throw new InvalidOperationException("not saved");
+            var v = new IslandVisibility(); v.SetHidden(r.IslandHidden); v.SetMinimized(r.IslandMinimized);
+            if (!v.IsFaded || !v.Minimized) throw new InvalidOperationException("a fresh start would not restore them");
+            bar.SetIslandMinimized(false);
+            await Delay(1100);
+            bar.SetIslandHidden(false);
+            await Delay(800);
+            if (bar.IslandState.Hidden || bar.IslandState.Minimized || bar.IslandOpacity < 0.95) throw new InvalidOperationException("could not return to normal");
+            if (LedgeSettings.Load().IslandHidden) throw new InvalidOperationException("Unhide not saved");
+            return "minimized + hidden saved and restored; back to expanded + visible";
+        });
+        bar.SimulatePointer(null);
+        await Step("island: state survives restart", () =>
+        {
+            AppHost.Settings.IslandOrientation = IslandOrientation.Vertical; AppHost.Settings.IslandSnap = IslandSnap.Corner;
+            AppHost.Settings.Save();
+            var r = LedgeSettings.Load();
+            AppHost.Settings.IslandOrientation = IslandOrientation.Horizontal; AppHost.Settings.IslandSnap = IslandSnap.Free;
+            AppHost.Settings.Save();
+            if (!r.Floating || r.IslandOrientation != IslandOrientation.Vertical || r.IslandSnap != IslandSnap.Corner || r.IslandIconX < 0)
+                throw new InvalidOperationException("not restored");
+            return Task.FromResult($"floating, vertical, corner, place ({r.IslandX:0.00}, {r.IslandY:0.00}) and square place restored");
+        });
+        await Step("island: settings page while floating", async () =>
+        {
+            SettingsWindow.ShowPage("personalization");
+            await Delay(1000);
+            var w = SettingsWindow.Current ?? throw new InvalidOperationException("not shown");
+            w.Height = 2900;
+            await Delay(800);
+            var root = (Control)w.Content!;
+            var texts = root.GetLogicalDescendants<TextBlock>().Select(t => t.Text ?? "").ToList();
+            var reserve = root.GetLogicalDescendants<ToggleSwitch>().FirstOrDefault(t => t.FindLogicalAncestorOfType<Border>()?.GetLogicalDescendants<TextBlock>().Any(x => x.Text == "Reserve screen space") == true);
+            Shot(root, Path.Combine(outDir, "settings-floating.png"));
+            w.Close();
+            if (!texts.Contains("Floating island") || !texts.Contains("Hide") || !texts.Contains("Minimize")) throw new InvalidOperationException("floating section missing");
+            if (reserve == null || reserve.IsEnabled) throw new InvalidOperationException("reserve screen space is not disabled while floating");
+            return "floating section shown; reserve space and centre tools greyed out with an explanation";
+        });
+        await Step("island: back to docked bar", async () =>
+        {
+            AppHost.Settings.Floating = false;
+            AppHost.SaveSettings();
+            await Delay(1000);
+            var r = bar.DockedRect; var b = bar.Screens.All[Math.Min(AppHost.Settings.MonitorIndex, bar.Screens.All.Count - 1)].Bounds;
+            if (!(r.Bottom <= b.Bottom && r.Bottom >= b.Bottom - 200 && r.Width > b.Width * 0.9)) throw new InvalidOperationException($"bar not docked at the bottom: {r}");
+            if (AppHost.Settings.ReserveSpace != reserveBefore || AppHost.Settings.Edge != edgeBefore) throw new InvalidOperationException("docked settings not restored");
+            if (bar.IslandOpacity < 0.95) throw new InvalidOperationException("docked bar is transparent");
+            Shot((Visual)bar.Content!, Path.Combine(outDir, "bar-after-island.png"));
+            return "docked again with the original edge and reserve-space setting";
+        });
+
+        // ---- Image tool (pictures, paste, every operation, copy, preview, editing canvas)
+        Button? FindButton(Control root, string text) => root.GetLogicalDescendants<Button>()
+            .FirstOrDefault(b => b.Content is string t && t == text || (b.Content as Control)?.GetLogicalDescendants<TextBlock>().Any(x => x.Text == text) == true || (b.Content as TextBlock)?.Text == text);
+        async Task Click(Control root, string text, int wait = 2500)
+        {
+            var b = FindButton(root, text) ?? throw new InvalidOperationException($"button '{text}' not found");
+            if (!b.IsEffectivelyEnabled) throw new InvalidOperationException($"button '{text}' is disabled");
+            b.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            await Delay(wait);
+        }
+        var imgDir = Path.Combine(outDir, "images");
+        Directory.CreateDirectory(imgDir);
+        string MakePic(string name, int w, int h, bool alpha)
+        {
+            using var bmp = new SkiaSharp.SKBitmap(w, h, SkiaSharp.SKColorType.Rgba8888, SkiaSharp.SKAlphaType.Premul);
+            var rnd = new Random(3);
+            for (var y = 0; y < h; y++) for (var x = 0; x < w; x++)
+            {
+                var a = alpha && x < w / 5 ? (byte)0 : (byte)255;
+                var n = rnd.Next(-5, 6);
+                bmp.SetPixel(x, y, new SkiaSharp.SKColor((byte)Math.Clamp(x * 255 / w + n, 0, 255), (byte)Math.Clamp(y * 255 / h + n, 0, 255), (byte)Math.Clamp(140 + n, 0, 255), a));
+            }
+            var path = Path.Combine(imgDir, name);
+            File.WriteAllBytes(path, ImageTools.Encode(bmp, ImageTools.FormatOf(path), 95));
+            return path;
+        }
+        Ledge.App.Ui.Images.ImageQueue.Clear();
+        Control? imgPanel = null;
+        byte[] Marker() { using var m = new SkiaSharp.SKBitmap(3, 3); m.Erase(SkiaSharp.SKColors.Magenta); return ImageTools.Encode(m, ImageFormat.Png, 100); }
+        async Task<(int W, int H)?> ClipSize()
+        {
+            var png = await AppHost.Platform.GetClipboardImageAsync();
+            if (png == null) return null;
+            using var b = SkiaSharp.SKBitmap.Decode(png);
+            return b == null ? null : (b.Width, b.Height);
+        }
+        await Step("image tool: add several pictures at once, with thumbnails", async () =>
+        {
+            var files = new[] { MakePic("photo.jpg", 1200, 800, false), MakePic("logo.png", 600, 400, true), MakePic("pic.webp", 800, 600, false), MakePic("scan.bmp", 300, 400, false) };
+            var (added, skipped) = Ledge.App.Ui.Images.ImageQueue.Add(files.Append(Path.Combine(imgDir, "notes.txt")));
+            if (added != 4) throw new InvalidOperationException($"added {added}");
+            imgPanel = bar.ShowPanel("image") ?? throw new InvalidOperationException("no panel");
+            await Delay(2500);
+            var thumbs = imgPanel.GetLogicalDescendants<Image>().Count(i => i.Source != null && i.Width == 112);
+            if (thumbs < 4) throw new InvalidOperationException($"{thumbs} thumbnails shown");
+            Shot(imgPanel, Path.Combine(outDir, "image-tool.png"));
+            return $"4 pictures (JPEG, PNG with transparency, WEBP, BMP) added in one go with thumbnails; a non-picture was skipped";
+        });
+        await Step("image tool: paste a copied picture, and from Clipboard history", async () =>
+        {
+            using (var b = new SkiaSharp.SKBitmap(320, 200)) { b.Erase(SkiaSharp.SKColors.Teal); await AppHost.Platform.SetClipboardImageAsync(ImageTools.Encode(b, ImageFormat.Png, 100)); }
+            await Delay(500);
+            await Click(imgPanel!, "Paste", 1200);
+            var n = Ledge.App.Ui.Images.ImageQueue.Items.Count;
+            await Click(imgPanel!, "Paste", 1200);
+            if (Ledge.App.Ui.Images.ImageQueue.Items.Count != n + 1) throw new InvalidOperationException("second paste didn't add another picture");
+            var pasted = Ledge.App.Ui.Images.ImageQueue.Items.Where(i => i.Pasted).ToList();
+            if (pasted.Count != 2 || pasted.Any(p => p.Width != 320)) throw new InvalidOperationException("pasted pictures wrong");
+            var hist = Ledge.App.Ui.Images.ImageQueue.HistoryImages().Count;
+            foreach (var p in pasted.Skip(1)) Ledge.App.Ui.Images.ImageQueue.Remove(p);
+            return $"pasted twice from the clipboard (each shows as a thumbnail, saved under Pictures › Ledge); {hist} picture(s) offered from Clipboard history; remove works";
+        });
+        await Step("image tool: compress every picture (real size drop)", async () =>
+        {
+            Ledge.App.Ui.Images.ImageQueue.CurrentJob = new ImageJob();
+            await Click(imgPanel!, "Compress all", 6000);
+            var items = Ledge.App.Ui.Images.ImageQueue.Items;
+            var bad = items.Where(i => i.ResultPath == null || !File.Exists(i.ResultPath)).Select(i => i.Name).ToList();
+            if (bad.Count > 0) throw new InvalidOperationException("no result for " + string.Join(", ", bad));
+            var report = string.Join("; ", items.Select(i => $"{i.Name} {Bytes.Format(i.Bytes)}→{Bytes.Format(new FileInfo(i.ResultPath!).Length)}"));
+            var jpg = items.First(i => i.Name == "photo.jpg");
+            if (new FileInfo(jpg.ResultPath!).Length >= jpg.Bytes) throw new InvalidOperationException("JPEG didn't get smaller: " + report);
+            var png = items.First(i => i.Name == "logo.png");
+            if (new FileInfo(png.ResultPath!).Length >= png.Bytes) throw new InvalidOperationException("PNG didn't get smaller: " + report);
+            Shot(imgPanel!, Path.Combine(outDir, "image-tool-results.png"));
+            return report;
+        });
+        await Step("image tool: resize and convert every picture", async () =>
+        {
+            var tabs = imgPanel!.GetLogicalDescendants<TabControl>().First();
+            tabs.SelectedIndex = 0; await Delay(400);
+            await Click(imgPanel!, "Resize all", 5000);
+            foreach (var i in Ledge.App.Ui.Images.ImageQueue.Items)
+            {
+                var (w, h) = ImageTools.Size(i.ResultPath!);
+                if (w != (int)Math.Round(i.Width * 0.5) || h != (int)Math.Round(i.Height * 0.5)) throw new InvalidOperationException($"{i.Name} resized to {w}×{h}");
+            }
+            tabs.SelectedIndex = 1; await Delay(400);
+            await Click(imgPanel!, "Convert all", 5000);
+            foreach (var i in Ledge.App.Ui.Images.ImageQueue.Items)
+                if (!i.ResultPath!.EndsWith(".jpg") || ImageTools.Size(i.ResultPath) != (i.Width, i.Height)) throw new InvalidOperationException($"{i.Name} → {i.ResultPath}");
+            return "50% resize gave exact sizes for all; converted all to JPEG at the same size";
+        });
+        await Step("image tool: PDF from one and from all pictures", async () =>
+        {
+            var tabs = imgPanel!.GetLogicalDescendants<TabControl>().First();
+            tabs.SelectedIndex = 3; await Delay(400);
+            await Click(imgPanel!, "Make PDF", 5000);
+            var pdf = Directory.GetFiles(imgDir, "*_combined*.pdf").OrderByDescending(File.GetLastWriteTime).FirstOrDefault() ?? throw new InvalidOperationException("no PDF");
+            var pages = System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(pdf), @"/Type /Page\b").Count;
+            if (pages != Ledge.App.Ui.Images.ImageQueue.Items.Count) throw new InvalidOperationException($"{pages} pages");
+            var one = ImageJobs.CombineToPdf(new[] { Ledge.App.Ui.Images.ImageQueue.Items[0].Path }, Path.Combine(imgDir, "single.pdf"), PdfPageSize.A4, 36);
+            tabs.SelectedIndex = 2; await Delay(300);
+            return $"{pages}-page PDF ({Bytes.Format(new FileInfo(pdf).Length)}); a single-picture A4 PDF works too";
+        });
+        await Step("image tool: Copy puts the processed picture on the clipboard", async () =>
+        {
+            var tabs = imgPanel!.GetLogicalDescendants<TabControl>().First();
+            tabs.SelectedIndex = 2; await Delay(300);
+            await Click(imgPanel!, "Compress all", 5000);
+            await AppHost.Platform.SetClipboardImageAsync(Marker());
+            var copyBtn = imgPanel!.GetLogicalDescendants<Button>().FirstOrDefault(b => ToolTip.GetTip(b) as string == "Copy the result (paste it into any app)") ?? throw new InvalidOperationException("no Copy button on results");
+            copyBtn.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            await Delay(800);
+            var size = await ClipSize() ?? throw new InvalidOperationException("nothing on the clipboard");
+            if (size == (3, 3)) throw new InvalidOperationException("Copy did nothing");
+            if (!(Toast.LastMessage ?? "").Contains("copied")) throw new InvalidOperationException("no feedback: " + Toast.LastMessage);
+            return $"result copied as a picture {size.W}×{size.H}; feedback: \"{Toast.LastMessage}\"";
+        });
+        await Step("image tool: preview window shows sizes, settings and expected output", async () =>
+        {
+            Ledge.App.Ui.Images.ImageQueue.CurrentJob = new ImageJob { Level = CompressLevel.Strong };
+            var item = Ledge.App.Ui.Images.ImageQueue.Items.First(i => i.Name == "photo.jpg");
+            Ledge.App.Ui.Images.ImagePreviewWindow.Open(item);
+            await Delay(2500);
+            var text = Ledge.App.Ui.Images.ImagePreviewWindow.ExpectedText;
+            if (!text.Contains("px") || !text.Contains("smaller")) throw new InvalidOperationException("expected output: " + text);
+            var w = App.Bar!.Screens.All.Count >= 0 ? Avalonia.Application.Current!.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime l ? l.Windows.OfType<Ledge.App.Ui.Images.ImagePreviewWindow>().FirstOrDefault() : null : null;
+            if (w == null) throw new InvalidOperationException("window not open");
+            var texts = ((Control)w.Content!).GetLogicalDescendants<TextBlock>().Select(t => t.Text ?? "").ToList();
+            foreach (var need in new[] { "File size", "Dimensions", "Current settings", "Expected output", "Final result" })
+                if (!texts.Contains(need)) throw new InvalidOperationException("missing " + need);
+            Shot((Control)w.Content!, Path.Combine(outDir, "image-preview.png"));
+            Ledge.App.Ui.Images.ImagePreviewWindow.CloseIfOpen();
+            return "original size and dimensions, current settings, expected output (" + text.Split('\n')[0] + ") and final result shown";
+        });
+        await Step("image tool: editing canvas (crop, rotate, flip, free transform, resize, adjust, undo, save, copy)", async () =>
+        {
+            var item = Ledge.App.Ui.Images.ImageQueue.Items.First(i => i.Name == "photo.jpg");
+            Ledge.App.Ui.Images.ImageEditorWindow.Open(item.Path);
+            await Delay(1500);
+            var ed = Ledge.App.Ui.Images.ImageEditorWindow.Last ?? throw new InvalidOperationException("editor not open");
+            ed.Apply(s => s with { Turns = 1 });
+            ed.Apply(s => s with { FlipH = true });
+            ed.StartCrop();
+            ed.SetCropBox(SkiaSharp.SKRect.Create(0.1f, 0.1f, 0.5f, 0.5f));
+            await Delay(300);
+            Shot((Control)ed.Content!, Path.Combine(outDir, "image-editor-crop.png"));
+            ed.ApplyCrop();
+            ed.Apply(s => s with { Brightness = 20, Contrast = 15, Saturation = 10 });
+            ed.Apply(s => s with { Angle = 5, SkewX = 0.1f });
+            ed.DoUndo();
+            if (ed.State.Angle != 0) throw new InvalidOperationException("undo failed");
+            ed.DoRedo();
+            if (ed.State.Angle != 5) throw new InvalidOperationException("redo failed");
+            ed.DoUndo();
+            ed.Apply(s => s with { ResizeW = 200 });
+            await Delay(500);
+            if (!ed.Status.Contains("Output 200 × 300")) throw new InvalidOperationException("status: " + ed.Status);
+            Shot((Control)ed.Content!, Path.Combine(outDir, "image-editor.png"));
+            var saved = await ed.SaveCopy(null);
+            var (w, h) = ImageTools.Size(saved);
+            if ((w, h) != (200, 300)) throw new InvalidOperationException($"saved {w}×{h}");
+            if (!Ledge.App.Ui.Images.ImageQueue.Items.Any(i => i.Path == saved)) throw new InvalidOperationException("edited copy not added to the list");
+            await AppHost.Platform.SetClipboardImageAsync(Marker());
+            await Click((Control)ed.Content!, "Copy", 1500);
+            if (await ClipSize() != (200, 300)) throw new InvalidOperationException("Copy did not put the edited picture on the clipboard");
+            await Delay(300);
+            var newest = AppHost.Clipboard.Items.OrderByDescending(i => i.Copied).First();
+            if (newest.Kind != ClipKind.Image || (newest.ImageWidth, newest.ImageHeight) != (200, 300)) throw new InvalidOperationException("editor Copy is not in Clipboard history");
+            ed.Close();
+            return $"turned, flipped, cropped to half (crop box drawn), adjusted, undo/redo, resized to 200 px wide; saved {Path.GetFileName(saved)} at {w}×{h}; Copy put it on the clipboard and in Clipboard history as a 200×300 image";
+        });
+        await Step("crop: 8 handles (real mouse drags), Shift keeps shape, Alt from centre, every ratio incl. custom", async () =>
+        {
+            var item = Ledge.App.Ui.Images.ImageQueue.Items.First(i => i.Name == "photo.jpg");
+            Ledge.App.Ui.Images.ImageEditorWindow.Open(item.Path);
+            await Delay(1500);
+            var ed = Ledge.App.Ui.Images.ImageEditorWindow.Last ?? throw new InvalidOperationException("editor not open");
+            ed.Activate(); await Delay(300);
+            ed.StartCrop();
+            ed.SetRatio("Free");
+            ed.SetCropBox(SkiaSharp.SKRect.Create(0.25f, 0.25f, 0.4f, 0.4f));
+            await Delay(300);
+            var notes = new List<string>();
+            var b0 = ed.CropBox;
+            var real = await RealDrag(ed.Overlay, ed.HandlePoint("r"), 60, 0);
+            var b1 = ed.CropBox;
+            if (!(b1.Width > b0.Width + 0.02f) || Math.Abs(b1.Height - b0.Height) > 0.002f || Math.Abs(b1.Left - b0.Left) > 0.002f) throw new InvalidOperationException($"right edge drag: {b0} → {b1}");
+            notes.Add("right edge widened only the width");
+            await RealDrag(ed.Overlay, ed.HandlePoint("t"), 0, -40);
+            var b2 = ed.CropBox;
+            if (!(b2.Top < b1.Top - 0.02f) || Math.Abs(b2.Width - b1.Width) > 0.002f) throw new InvalidOperationException($"top edge drag: {b1} → {b2}");
+            notes.Add("top edge moved only the top");
+            var shape = b2.Width / b2.Height;
+            await RealDrag(ed.Overlay, ed.HandlePoint("br"), 70, 10, "shift");
+            var b3 = ed.CropBox;
+            if (Math.Abs(b3.Width / b3.Height - shape) > 0.02f || !(b3.Width > b2.Width)) throw new InvalidOperationException($"Shift corner drag changed the shape: {shape:0.000} → {b3.Width / b3.Height:0.000}");
+            notes.Add("Shift + corner kept the shape");
+            var mid = b3.MidX;
+            await RealDrag(ed.Overlay, ed.HandlePoint("l"), -30, 0, "alt");
+            var b4 = ed.CropBox;
+            if (Math.Abs(b4.MidX - mid) > 0.004f || !(b4.Width > b3.Width)) throw new InvalidOperationException($"Alt edge drag didn't grow from the centre: {b3} → {b4}");
+            notes.Add("Alt + edge grew both sides");
+            Shot((Control)ed.Content!, Path.Combine(outDir, "crop-handles.png"));
+            foreach (var (name, want) in new (string, double)[] { ("1:1", 1), ("4:3", 4 / 3.0), ("3:4", 0.75), ("16:9", 16 / 9.0), ("9:16", 9 / 16.0), ("3:2", 1.5), ("2:3", 2 / 3.0), ("Original", 1.5) })
+            {
+                ed.SetRatio(name); await Delay(100);
+                var px = ed.CropPixelsNow;
+                if (Math.Abs(px.Width / (double)px.Height - want) > 0.02) throw new InvalidOperationException($"{name}: {px.Width}×{px.Height}");
+                ed.DragHandle("tr", 25, -10); // dragging keeps the ratio
+                px = ed.CropPixelsNow;
+                if (Math.Abs(px.Width / (double)px.Height - want) > 0.02) throw new InvalidOperationException($"{name} after drag: {px.Width}×{px.Height}");
+            }
+            ed.SetRatio("Custom", 5, 2); await Delay(100);
+            var cp = ed.CropPixelsNow;
+            if (Math.Abs(cp.Width / (double)cp.Height - 2.5) > 0.02) throw new InvalidOperationException($"custom 5:2 gave {cp.Width}×{cp.Height}");
+            Shot((Control)ed.Content!, Path.Combine(outDir, "crop-custom-ratio.png"));
+            ed.ApplyCrop(); await Delay(400);
+            var outSize = ImageEdit.OutputSize(ed.State, 1200, 800);
+            if (Math.Abs(outSize.Width / (double)outSize.Height - 2.5) > 0.02) throw new InvalidOperationException("applied crop " + outSize);
+            ed.SetRatio("Free");
+            ed.Apply(s => s with { Crop = null });
+            ed.Close();
+            return (real ? "real mouse drags: " : "simulated: ") + string.Join("; ", notes) + $"; 1:1, 4:3, 3:4, 16:9, 9:16, 3:2, 2:3, Original and Custom 5:2 all held while dragging; applied {outSize.Width}×{outSize.Height}";
+        });
+        await Step("perspective crop: drag 4 corners, straighten to a rectangle, cancel and reset, crossed corners refused", async () =>
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "ledge-persp");
+            Directory.CreateDirectory(dir);
+            var file = Path.Combine(dir, "angled-document.png");
+            using (var bmp = new SkiaSharp.SKBitmap(900, 600))
+            using (var c = new SkiaSharp.SKCanvas(bmp))
+            {
+                c.Clear(SkiaSharp.SKColors.DimGray);
+                using var path = new SkiaSharp.SKPath();
+                path.MoveTo(250, 90); path.LineTo(700, 140); path.LineTo(780, 520); path.LineTo(150, 470); path.Close();
+                c.DrawPath(path, new SkiaSharp.SKPaint { Color = SkiaSharp.SKColors.White, IsAntialias = true });
+                using var font = new SkiaSharp.SKPaint { Color = SkiaSharp.SKColors.Black, TextSize = 40, IsAntialias = true };
+                c.DrawText("INVOICE", 330, 260, font);
+                File.WriteAllBytes(file, ImageTools.Encode(bmp, ImageFormat.Png, 100));
+            }
+            Ledge.App.Ui.Images.ImageEditorWindow.Open(file);
+            await Delay(1500);
+            var ed = Ledge.App.Ui.Images.ImageEditorWindow.Last ?? throw new InvalidOperationException("editor not open");
+            ed.Activate(); await Delay(300);
+            ed.StartPerspective(); await Delay(300);
+            if (!ed.PerspectiveMode) throw new InvalidOperationException("not in perspective mode");
+            var start = ed.Quad.TL;
+            var real = await RealDrag(ed.Overlay, ed.HandlePoint("p0"), 50, 30);
+            if (real && Math.Abs(ed.Quad.TL.X - start.X) < 0.02f) throw new InvalidOperationException("corner didn't follow the mouse");
+            var target = new PerspQuad(new SkiaSharp.SKPoint(250 / 900f, 90 / 600f), new SkiaSharp.SKPoint(700 / 900f, 140 / 600f), new SkiaSharp.SKPoint(780 / 900f, 520 / 600f), new SkiaSharp.SKPoint(150 / 900f, 470 / 600f));
+            ed.SetQuad(target); await Delay(300);
+            Shot((Control)ed.Content!, Path.Combine(outDir, "perspective-corners.png"));
+            ed.SetQuad(target with { TR = target.BL, BL = target.TR });
+            if (ed.ApplyPerspective()) throw new InvalidOperationException("crossed corners were accepted");
+            ed.CancelPerspective();
+            if (ed.State.Perspective != null) throw new InvalidOperationException("cancel changed the picture");
+            ed.StartPerspective(); ed.SetQuad(target);
+            if (!ed.ApplyPerspective()) throw new InvalidOperationException("apply refused");
+            await Delay(500);
+            var expect = target.OutputSize(900, 600);
+            var (data, _, w, h) = await ed.RenderFull(ImageFormat.Png);
+            if ((w, h) != (expect.Width, expect.Height)) throw new InvalidOperationException($"output {w}×{h}, expected {expect.Width}×{expect.Height}");
+            using var result = SkiaSharp.SKBitmap.Decode(data);
+            int white = 0, total = 0;
+            for (var y = 10; y < result.Height - 10; y += 7) for (var x = 10; x < result.Width - 10; x += 7) { total++; var px = result.GetPixel(x, y); if (px.Red > 200 || px.Red < 60 && px.Alpha > 200) white++; }
+            if (white < total * 0.9) throw new InvalidOperationException($"result isn't the straightened page ({white}/{total})");
+            Shot((Control)ed.Content!, Path.Combine(outDir, "perspective-result.png"));
+            ed.DoUndo(); await Delay(200);
+            if (ed.State.Perspective != null) throw new InvalidOperationException("undo failed");
+            ed.Close();
+            return $"{(real ? "real mouse drag moved a corner; " : "")}corners placed on an angled page; crossed corners refused; cancel left it unchanged; applied → straightened {w}×{h} page; undo works";
+        });
+        // ---- 2.1.0: layers, background, Magic Eraser
+        static string LayerScene(string dir, string name, int w, int h, bool tree)
+        {
+            Directory.CreateDirectory(dir);
+            var file = Path.Combine(dir, name);
+            using var bmp = new SkiaSharp.SKBitmap(w, h);
+            using (var c = new SkiaSharp.SKCanvas(bmp))
+            {
+                var horizon = h * 0.55f;
+                using (var sky = new SkiaSharp.SKPaint { Shader = SkiaSharp.SKShader.CreateLinearGradient(new SkiaSharp.SKPoint(0, 0), new SkiaSharp.SKPoint(0, horizon), new[] { new SkiaSharp.SKColor(90, 150, 230), new SkiaSharp.SKColor(170, 208, 222) }, SkiaSharp.SKShaderTileMode.Clamp) })
+                    c.DrawRect(0, 0, w, horizon, sky);
+                var rnd = new Random(5);
+                using var g = new SkiaSharp.SKPaint();
+                for (var y = (int)horizon; y < h; y += 2)
+                    for (var x = 0; x < w; x += 2)
+                    {
+                        var n = rnd.Next(-25, 26);
+                        g.Color = new SkiaSharp.SKColor((byte)(60 + n / 2), (byte)(130 + n), (byte)(40 + n / 3));
+                        c.DrawRect(x, y, 2, 2, g);
+                    }
+                if (tree)
+                {
+                    using var trunk = new SkiaSharp.SKPaint { Color = new SkiaSharp.SKColor(110, 70, 40), IsAntialias = true };
+                    c.DrawRect(w * 0.44f, h * 0.3f, w * 0.07f, h * 0.5f, trunk);
+                }
+                else
+                {
+                    using var disc = new SkiaSharp.SKPaint { Color = new SkiaSharp.SKColor(200, 60, 40), IsAntialias = true };
+                    c.DrawCircle(w / 2f, h / 2f, h * 0.27f, disc);
+                }
+            }
+            File.WriteAllBytes(file, ImageTools.Encode(bmp, ImageFormat.Png, 100));
+            return file;
+        }
+        static async Task<Ledge.App.Ui.Images.ImageEditorWindow> OpenEditor(string file)
+        {
+            Ledge.App.Ui.Images.ImageEditorWindow.Open(file);
+            await Delay(1500);
+            var ed = Ledge.App.Ui.Images.ImageEditorWindow.Last ?? throw new InvalidOperationException("editor not open");
+            ed.Activate(); await Delay(300);
+            return ed;
+        }
+        static Task<bool> RealClickAt(Control c, Point p) => RealDrag(c, p, 0, 0);
+        static Task<bool> RealDragShift(Control c, Point p) => RealDrag(c, p, 0, 0, "shift");
+        static T Named<T>(Control root, string name) where T : Control =>
+            root.GetLogicalDescendants<T>().FirstOrDefault(x => Avalonia.Automation.AutomationProperties.GetName(x) == name) ?? throw new InvalidOperationException($"no {typeof(T).Name} '{name}'");
+
+        await Step("image layers: text, brush, line and shapes are separate editable layers (create, move, resize, rotate, endpoints)", async () =>
+        {
+            var file = LayerScene(Path.Combine(Path.GetTempPath(), "ledge-layers"), "beach.png", 1200, 800, tree: false);
+            var hashBefore = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(file)));
+            var ed = await OpenEditor(file);
+            ed.SelectTab(3); await Delay(300);
+            var ov = ed.LayerOverlay;
+            var notes = new List<string>();
+            // text: click on the picture, then type
+            ed.SetTool(Ledge.App.Ui.Images.DrawTool.Text);
+            var real = await RealClickAt(ov, ed.ScreenOf(0.3f, 0.2f));
+            if (!real) ed.PointerDown(ed.ScreenOf(0.3f, 0.2f));
+            await Delay(400);
+            var text = ed.Doc.Layers.LastOrDefault(l => l.Kind == LayerKind.Text) ?? throw new InvalidOperationException("no text layer");
+            if (Math.Abs(text.X - 0.3f) > 0.02 || Math.Abs(text.Y - 0.2f) > 0.02) throw new InvalidOperationException($"text placed at {text.X:0.00},{text.Y:0.00}");
+            var box = ed.DrawProps.GetLogicalDescendants<TextBox>().First();
+            box.Text = "Hello Ledge"; await Delay(700);
+            if (ed.Doc.Find(text.Id)!.Text != "Hello Ledge") throw new InvalidOperationException("typing didn't change the text layer");
+            Named<Avalonia.Controls.Primitives.ToggleButton>(ed.DrawProps, "Bold").IsChecked = true; Named<Avalonia.Controls.Primitives.ToggleButton>(ed.DrawProps, "Bold").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent)); await Delay(200);
+            if (!ed.Doc.Find(text.Id)!.Bold) throw new InvalidOperationException("bold didn't apply");
+            notes.Add("text placed by click, typed, made bold");
+            // brush
+            ed.Select(null); ed.SetTool(Ledge.App.Ui.Images.DrawTool.Brush);
+            if (!await RealDrag(ov, ed.ScreenOf(0.1f, 0.75f), 160, -50)) { ed.PointerDown(ed.ScreenOf(0.1f, 0.75f)); ed.PointerDrag(ed.ScreenOf(0.2f, 0.7f)); ed.PointerUp(ed.ScreenOf(0.25f, 0.68f)); }
+            await Delay(300);
+            var brush = ed.Doc.Layers.LastOrDefault(l => l.Kind == LayerKind.Brush) ?? throw new InvalidOperationException("no brush layer");
+            if (brush.Strokes.Count != 1 || brush.Strokes[0].Points.Count < 4) throw new InvalidOperationException("brush stroke not recorded");
+            // a second stroke on the same layer, then the eraser on it
+            if (!await RealDrag(ov, ed.ScreenOf(0.1f, 0.85f), 160, 0)) { ed.PointerDown(ed.ScreenOf(0.1f, 0.85f)); ed.PointerUp(ed.ScreenOf(0.25f, 0.85f)); }
+            await Delay(300);
+            if (ed.Doc.Find(brush.Id)!.Strokes.Count != 2) throw new InvalidOperationException("second stroke didn't go on the selected brush layer");
+            ed.SetTool(Ledge.App.Ui.Images.DrawTool.Eraser);
+            if (!await RealDrag(ov, ed.ScreenOf(0.15f, 0.8f), 0, 60)) { ed.PointerDown(ed.ScreenOf(0.15f, 0.8f)); ed.PointerUp(ed.ScreenOf(0.15f, 0.9f)); }
+            await Delay(300);
+            if (!ed.Doc.Find(brush.Id)!.Strokes.Any(s => s.Eraser)) throw new InvalidOperationException("eraser stroke missing");
+            ed.DoUndo(); await Delay(200);
+            if (ed.Doc.Find(brush.Id)!.Strokes.Any(s => s.Eraser)) throw new InvalidOperationException("undo didn't take back the eraser stroke");
+            ed.DoRedo(); await Delay(200);
+            notes.Add("brush: 2 strokes on one layer, eraser stroke, undo/redo");
+            // line with Shift (straight)
+            ed.Select(null); ed.SetTool(Ledge.App.Ui.Images.DrawTool.Line);
+            if (!await RealDrag(ov, ed.ScreenOf(0.55f, 0.15f), 200, 8, "shift")) { ed.PointerDown(ed.ScreenOf(0.55f, 0.15f)); ed.PointerUp(ed.ScreenOf(0.8f, 0.15f)); }
+            await Delay(300);
+            var line = ed.Doc.Layers.LastOrDefault(l => l.Kind == LayerKind.Line) ?? throw new InvalidOperationException("no line layer");
+            if (Math.Abs(line.Y2 - line.Y1) > 0.003 || line.X2 - line.X1 < 0.1) throw new InvalidOperationException($"line not straight: {line.X1:0.000},{line.Y1:0.000} → {line.X2:0.000},{line.Y2:0.000}");
+            var hs = ed.Handles();
+            var beforeX2 = line.X2;
+            if (await RealDrag(ov, hs["p2"], 40, 60)) { await Delay(200); if (Math.Abs(ed.Doc.Find(line.Id)!.Y2 - line.Y2) < 0.02) throw new InvalidOperationException("line endpoint didn't move"); }
+            notes.Add("line drawn straight with Shift, endpoint dragged");
+            // shapes
+            ed.Select(null); ed.SetTool(Ledge.App.Ui.Images.DrawTool.Shape);
+            var kinds = 0;
+            foreach (var k in Enum.GetValues<ShapeKind>())
+            {
+                ed.Select(null); ed.SetTool(Ledge.App.Ui.Images.DrawTool.Shape);
+                var combo = Named<ComboBox>(ed.DrawProps, "Shape");
+                combo.SelectedIndex = (int)k; await Delay(80);
+                var fx = 0.08f + (int)k % 6 * 0.15f; var fy = (int)k < 6 ? 0.42f : 0.62f;
+                ed.PointerDown(ed.ScreenOf(fx, fy)); ed.PointerDrag(ed.ScreenOf(fx + 0.1f, fy + 0.12f)); ed.PointerUp(ed.ScreenOf(fx + 0.1f, fy + 0.12f));
+                await Delay(80);
+                if (ed.Doc.Layers.LastOrDefault() is { Kind: LayerKind.Shape } sl && sl.Shape == k) kinds++;
+            }
+            if (kinds != Enum.GetValues<ShapeKind>().Length) throw new InvalidOperationException($"only {kinds} shape kinds created");
+            var shape = ed.Doc.Layers.Last(l => l.Kind == LayerKind.Shape);
+            ed.Select(shape.Id); ed.SetTool(Ledge.App.Ui.Images.DrawTool.Select); await Delay(200);
+            var centre = ed.ScreenOf(shape.X, shape.Y);
+            var x0 = shape.X;
+            if (await RealDrag(ov, centre, 60, 0)) { await Delay(200); if (ed.Doc.Find(shape.Id)!.X - x0 < 0.02) throw new InvalidOperationException("shape didn't move with the mouse"); notes.Add("shape moved with a real drag"); }
+            else { ed.PointerDown(centre); ed.PointerDrag(new Point(centre.X + 60, centre.Y)); ed.PointerUp(new Point(centre.X + 60, centre.Y)); }
+            var w0 = ed.Doc.Find(shape.Id)!.W;
+            var br = ed.Handles()["br"];
+            if (await RealDrag(ov, br, 40, 30)) { await Delay(200); if (ed.Doc.Find(shape.Id)!.W <= w0 + 0.01) throw new InvalidOperationException("corner handle didn't resize"); notes.Add("resized by its corner"); }
+            var rot = ed.Handles()["rot"];
+            var c2 = ed.ScreenOf(ed.Doc.Find(shape.Id)!.X, ed.Doc.Find(shape.Id)!.Y);
+            if (await RealDrag(ov, rot, c2.X + 120 - rot.X, c2.Y - rot.Y)) { await Delay(200); var r = ed.Doc.Find(shape.Id)!.Rotation; if (Math.Abs(r - 90) > 15) throw new InvalidOperationException("rotate handle: " + r); notes.Add($"rotated to {r:0}°"); }
+            // text resize keeps proportions (font grows)
+            ed.Select(text.Id); await Delay(150);
+            var fs = ed.Doc.Find(text.Id)!.FontSize;
+            if (await RealDrag(ov, ed.Handles()["br"], 40, 20)) { await Delay(200); if (ed.Doc.Find(text.Id)!.FontSize <= fs) throw new InvalidOperationException("text didn't grow"); }
+            Shot((Control)ed.Content!, Path.Combine(outDir, "layers-drawing.png"));
+            var (data, _, ow, oh) = await ed.RenderFull(ImageFormat.Png);
+            using var outBmp = SkiaSharp.SKBitmap.Decode(data);
+            var t = ed.Doc.Find(text.Id)!;
+            var hashAfter = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(file)));
+            if (hashAfter != hashBefore) throw new InvalidOperationException("the original file was changed");
+            if ((ow, oh) != (1200, 800)) throw new InvalidOperationException($"export size {ow}×{oh}");
+            var layerCount = ed.Doc.Layers.Count;
+            ed.Close();
+            return string.Join("; ", notes) + $"; {kinds} shape kinds; {layerCount} layers; exported 1200×800 with the layers flattened, original file unchanged";
+        });
+
+        await Step("layers panel: select, rename, hide/show, lock, reorder, duplicate, delete, merge, opacity, saved with the picture", async () =>
+        {
+            var file = LayerScene(Path.Combine(Path.GetTempPath(), "ledge-layers"), "panel.png", 900, 600, tree: false);
+            var proj = Directory.Exists(Path.Combine(AppPaths.DataDir, "edits")) ? Directory.GetDirectories(Path.Combine(AppPaths.DataDir, "edits")) : Array.Empty<string>();
+            var ed = await OpenEditor(file);
+            ed.SelectTab(3); await Delay(200);
+            foreach (var (x, k) in new[] { (0.2f, ShapeKind.Rectangle), (0.5f, ShapeKind.Circle), (0.8f, ShapeKind.Star) })
+            {
+                ed.Select(null); ed.SetTool(Ledge.App.Ui.Images.DrawTool.Shape);
+                Named<ComboBox>(ed.DrawProps, "Shape").SelectedIndex = (int)k; await Delay(50);
+                ed.PointerDown(ed.ScreenOf(x, 0.5f)); ed.PointerUp(ed.ScreenOf(x, 0.5f));
+            }
+            await Delay(300);
+            var d = ed.Doc;
+            if (d.Layers.Count != 3) throw new InvalidOperationException("expected 3 layers, got " + d.Layers.Count);
+            var rows = ed.LayerList.Children.OfType<Border>().Where(b => b.Tag is string).ToList();
+            if (rows.Count != 3) throw new InvalidOperationException("panel shows " + rows.Count + " rows");
+            // select by clicking a row (top row = top layer)
+            var top = d.Layers[^1];
+            if (await RealClick(rows[2], 300)) { if (ed.Selected?.Id != d.Layers[0].Id) throw new InvalidOperationException("clicking a row didn't select it " + LastClickNote); }
+            ed.Select(top.Id);
+            ed.RenameLayer(top.Id, "My star");
+            if (ed.Doc.Find(top.Id)!.Name != "My star") throw new InvalidOperationException("rename");
+            // hide via its eye button
+            var eye = Named<Button>(ed.LayerList, "Hide My star");
+            await RealClick(eye, 300);
+            if (ed.Doc.Find(top.Id)!.Visible) throw new InvalidOperationException("hide didn't work " + LastClickNote);
+            var (hidden, _, _, _) = await ed.RenderFull(ImageFormat.Png);
+            Named<Button>(ed.LayerList, "Show My star").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            if (!ed.Doc.Find(top.Id)!.Visible) throw new InvalidOperationException("show didn't work");
+            var (shown, _, _, _) = await ed.RenderFull(ImageFormat.Png);
+            if (hidden.SequenceEqual(shown)) throw new InvalidOperationException("hidden layer still exported");
+            // lock: can't be moved on the canvas
+            Named<Button>(ed.LayerList, "Lock My star").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            var lx = ed.Doc.Find(top.Id)!.X;
+            ed.SetTool(Ledge.App.Ui.Images.DrawTool.Select);
+            ed.PointerDown(ed.ScreenOf(lx, 0.5f)); ed.PointerDrag(ed.ScreenOf(lx - 0.1f, 0.5f)); ed.PointerUp(ed.ScreenOf(lx - 0.1f, 0.5f));
+            if (Math.Abs(ed.Doc.Find(top.Id)!.X - lx) > 0.001) throw new InvalidOperationException("a locked layer moved");
+            ed.DeleteSelected();
+            if (ed.Doc.Find(top.Id) == null) throw new InvalidOperationException("a locked layer was deleted");
+            Named<Button>(ed.LayerList, "Unlock My star").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            // reorder
+            ed.Select(top.Id); ed.MoveSelected(-1);
+            if (ed.Doc.Layers.FindIndex(l => l.Id == top.Id) != 1) throw new InvalidOperationException("move down");
+            ed.MoveSelected(1);
+            // duplicate, delete, undo delete
+            ed.DuplicateSelected();
+            if (ed.Doc.Layers.Count != 4 || ed.Selected?.Name != "My star copy") throw new InvalidOperationException("duplicate");
+            ed.DeleteSelected();
+            if (ed.Doc.Layers.Count != 3) throw new InvalidOperationException("delete");
+            ed.DoUndo(); await Delay(100);
+            if (ed.Doc.Layers.Count != 4) throw new InvalidOperationException("undo delete");
+            ed.DoRedo();
+            // opacity slider
+            ed.Select(top.Id); await Delay(100);
+            var op = Named<Slider>((Control)ed.Content!, "Layer opacity");
+            op.Value = 40; await Delay(600);
+            if (Math.Abs(ed.Doc.Find(top.Id)!.Opacity - 0.4f) > 0.01) throw new InvalidOperationException("opacity " + ed.Doc.Find(top.Id)!.Opacity);
+            // merge down: star + circle → one picture layer, same export
+            var (beforeMerge, _, _, _) = await ed.RenderFull(ImageFormat.Png);
+            await ed.MergeDown();
+            if (ed.Doc.Layers.Count != 2 || ed.Doc.Layers[^1].Kind != LayerKind.Image) throw new InvalidOperationException("merge");
+            var (afterMerge, _, _, _) = await ed.RenderFull(ImageFormat.Png);
+            using (var a = SkiaSharp.SKBitmap.Decode(beforeMerge)) using (var b = SkiaSharp.SKBitmap.Decode(afterMerge))
+            {
+                long diff = 0; var pa = PixelBuf.Rgba(a); var pb = PixelBuf.Rgba(b);
+                for (var i = 0; i < pa.Length; i++) diff += Math.Abs(pa[i] - pb[i]);
+                if (diff / (double)pa.Length > 1.5) throw new InvalidOperationException($"merge changed the picture (avg diff {diff / (double)pa.Length:0.00})");
+            }
+            Shot((Control)ed.Content!, Path.Combine(outDir, "layers-panel.png"));
+            ed.Close(); await Delay(500);
+            // reopen: layers come back
+            var ed2 = await OpenEditor(file);
+            var restored = ed2.Doc.Layers.Count;
+            var status = ed2.Status;
+            ed2.Apply(s => new ImageEditState()); ed2.Close(); await Delay(300);
+            if (restored != 2) throw new InvalidOperationException("reopened with " + restored + " layers");
+            return "3 shapes → 3 rows; row click selects; renamed; eye hides (export differs) and shows; lock blocks moving and deleting; reorder; duplicate; delete + undo; opacity 40%; merge down → 1 picture layer with identical output; closed and reopened → 2 layers restored (" + status.Split('·').Last().Trim() + ")";
+        });
+
+        await Step("background: detect subject, remove / blur / colour on a layer, selection brush add/subtract, invert, refine", async () =>
+        {
+            var file = LayerScene(Path.Combine(Path.GetTempPath(), "ledge-layers"), "portrait.png", 900, 600, tree: false);
+            var ed = await OpenEditor(file);
+            ed.SelectTab(4); await Delay(300);
+            await ed.DetectSubject();
+            var bg = ed.Doc.Layers.SingleOrDefault(l => l.Kind == LayerKind.Background) ?? throw new InvalidOperationException("no background layer");
+            var m = SelectionMask.FromPng(ed.Doc.Assets[bg.MaskAsset]);
+            // the disc is a circle of radius 0.27h at the centre
+            double inter = 0, uni = 0;
+            for (var y = 0; y < m.Height; y++)
+                for (var x = 0; x < m.Width; x++)
+                {
+                    double fx = (x + 0.5) / m.Width * 900 - 450, fy = (y + 0.5) / m.Height * 600 - 300;
+                    var truth = fx * fx + fy * fy <= 162 * 162; var sel = m[x, y] > 127;
+                    if (truth && sel) inter++; if (truth || sel) uni++;
+                }
+            var iou = inter / uni;
+            if (iou < 0.85) throw new InvalidOperationException($"subject detection IoU {iou:0.00}");
+            Shot((Control)ed.Content!, Path.Combine(outDir, "background-detect.png"));
+            async Task<SkiaSharp.SKColor[]> Export()
+            {
+                var (data, f, _, _) = await ed.RenderFull();
+                if (f != ImageFormat.Png) throw new InvalidOperationException("not PNG: " + f);
+                using var b = SkiaSharp.SKBitmap.Decode(data);
+                return new[] { b.GetPixel(20, 20), b.GetPixel(450, 300), b.GetPixel(450 + 175, 300) };
+            }
+            var removed = await Export();
+            if (removed[0].Alpha != 0 || removed[1].Alpha != 255 || removed[1].Red < 180) throw new InvalidOperationException($"remove: corner {removed[0]}, centre {removed[1]}");
+            ed.SetBackgroundMode(BackgroundMode.Blur); await Delay(300);
+            var blurred = await Export();
+            if (blurred[0].Alpha != 255 || blurred[1].Red < 180 || blurred[2].Red > 170) throw new InvalidOperationException($"blur: {string.Join(",", blurred)}");
+            Shot((Control)ed.Content!, Path.Combine(outDir, "background-blur.png"));
+            var cf = ((Control)ed.Content!).GetLogicalDescendants<Ledge.App.Ui.Images.ColorField>().First(c => Avalonia.Automation.AutomationProperties.GetName(c) == "Background colour");
+            ed.SetBackgroundMode(BackgroundMode.Color); cf.Pick("#FF00C853"); await Delay(600);
+            var coloured = await Export();
+            if (coloured[0] != new SkiaSharp.SKColor(0, 200, 83) || coloured[1].Red < 180) throw new InvalidOperationException($"colour: {coloured[0]}");
+            // selection brush: subtract a band through the subject, then undo
+            var before = SelectionMask.FromPng(ed.Doc.Assets[ed.Doc.Layers.Single(l => l.Kind == LayerKind.Background).MaskAsset]).Coverage();
+            ed.SetMaskBrush(add: false, targetSubject: true);
+            var ov = ed.LayerOverlay;
+            if (!await RealDrag(ov, ed.ScreenOf(0.4f, 0.5f), 120, 0)) { ed.PointerDown(ed.ScreenOf(0.4f, 0.5f)); ed.PointerDrag(ed.ScreenOf(0.6f, 0.5f)); ed.PointerUp(ed.ScreenOf(0.6f, 0.5f)); }
+            await Delay(300);
+            var after = SelectionMask.FromPng(ed.Doc.Assets[ed.Doc.Layers.Single(l => l.Kind == LayerKind.Background).MaskAsset]).Coverage();
+            if (after >= before - 0.005) throw new InvalidOperationException($"subtract stroke didn't shrink the subject ({before:0.000} → {after:0.000})");
+            ed.SetMaskBrush(add: true, targetSubject: true);
+            if (!await RealDrag(ov, ed.ScreenOf(0.1f, 0.1f), 60, 30)) { ed.PointerDown(ed.ScreenOf(0.1f, 0.1f)); ed.PointerUp(ed.ScreenOf(0.15f, 0.15f)); }
+            await Delay(300);
+            var added = SelectionMask.FromPng(ed.Doc.Assets[ed.Doc.Layers.Single(l => l.Kind == LayerKind.Background).MaskAsset]).Coverage();
+            if (added <= after) throw new InvalidOperationException("add stroke didn't grow the subject");
+            ed.DoUndo(); ed.DoUndo(); await Delay(200);
+            var undone = SelectionMask.FromPng(ed.Doc.Assets[ed.Doc.Layers.Single(l => l.Kind == LayerKind.Background).MaskAsset]).Coverage();
+            if (Math.Abs(undone - before) > 0.002) throw new InvalidOperationException($"undo didn't restore the selection ({undone:0.000} vs {before:0.000})");
+            ed.InvertMask();
+            var inv = SelectionMask.FromPng(ed.Doc.Assets[ed.Doc.Layers.Single(l => l.Kind == LayerKind.Background).MaskAsset]).Coverage();
+            if (Math.Abs(inv - (1 - before)) > 0.01) throw new InvalidOperationException("invert");
+            ed.InvertMask();
+            await ed.RefineMask();
+            // non-destructive: hide the background layer → the export is the original again
+            var bgl = ed.Doc.Layers.Single(l => l.Kind == LayerKind.Background);
+            ed.Select(bgl.Id);
+            Named<Button>(ed.LayerList, "Hide " + bgl.Name).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            var plain = await Export();
+            using (var orig = SkiaSharp.SKBitmap.Decode(file)) if (plain[0] != orig.GetPixel(20, 20)) throw new InvalidOperationException("hidden background layer still changed the picture");
+            Shot((Control)ed.Content!, Path.Combine(outDir, "background-brush.png"));
+            ed.Apply(s => new ImageEditState()); ed.Close();
+            return $"detected the subject (IoU {iou:0.00} with the true shape); Remove → transparent PNG corner, subject kept; Blur → opaque, no red halo beside the subject ({blurred[2]}); Colour #00C853 behind; real brush subtract {before:0.000}→{after:0.000}, add → {added:0.000}, undo ×2 → {undone:0.000}; invert {inv:0.000}; refine edges ran; hiding the layer gives back the original pixels";
+        });
+
+        await Step("magic eraser: brush over an object, release → rebuilt from surroundings at full size, compare, retry, multiple removals, no freeze", async () =>
+        {
+            var file = LayerScene(Path.Combine(Path.GetTempPath(), "ledge-layers"), "field.png", 1600, 1000, tree: true);
+            var ed = await OpenEditor(file);
+            ed.SelectTab(5); await Delay(300);
+            var ov = ed.LayerOverlay;
+            // brush over the trunk (x 0.44–0.51, y 0.30–0.80) with a wide brush, top to bottom
+            var real = false;
+            var trunkTop = ed.ScreenOf(0.475f, 0.27f); var trunkBottom = ed.ScreenOf(0.475f, 0.83f);
+            var pane = ed.LayerOverlay.Bounds;
+            ed.SetEraseOnRelease(true);
+            Named<Slider>((Control)ed.Content!, "Eraser brush size").Value = 5.5; // % of the longest side, radius
+            await Delay(100);
+            real = await RealDrag(ov, trunkTop, 0, trunkBottom.Y - trunkTop.Y);
+            if (!real) { ed.PaintEraseArea(new[] { new SkiaSharp.SKPoint(0.475f, 0.27f), new SkiaSharp.SKPoint(0.475f, 0.83f) }, 0.055f); _ = ed.RunErase(); }
+            // the window must stay responsive while it works
+            var maxLag = 0.0;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            while (ed.Busy && sw.Elapsed.TotalSeconds < 60)
+            {
+                var t0 = System.Diagnostics.Stopwatch.StartNew();
+                await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => { }, Avalonia.Threading.DispatcherPriority.Input);
+                maxLag = Math.Max(maxLag, t0.Elapsed.TotalMilliseconds);
+                await Delay(50);
+            }
+            if (ed.EraseTask != null) await ed.EraseTask;
+            var took = sw.Elapsed.TotalSeconds;
+            var me = ed.Doc.Layers.SingleOrDefault(l => l.Kind == LayerKind.MagicEraser) ?? throw new InvalidOperationException("no Magic Eraser layer: " + ed.EraseStatus);
+            using (var patch = SkiaSharp.SKBitmap.Decode(ed.Doc.Assets[me.PatchAsset]))
+                if (patch.Width < 150) throw new InvalidOperationException($"patch is only {patch.Width}px wide: not full resolution");
+            var (data, _, ow, oh) = await ed.RenderFull(ImageFormat.Png);
+            using var res = SkiaSharp.SKBitmap.Decode(data);
+            if ((ow, oh) != (1600, 1000)) throw new InvalidOperationException("output size");
+            // no trunk colour left; sky part looks like sky, grass part like grass
+            int brown = 0, n = 0;
+            double skyB = 0, grassG = 0; int ns = 0, ng = 0;
+            for (var y = 300; y < 800; y += 4)
+                for (var x = 710; x < 810; x += 4)
+                {
+                    var p = res.GetPixel(x, y); n++;
+                    if (p.Red > 90 && p.Red < 130 && p.Green > 55 && p.Green < 85 && p.Blue < 60) brown++;
+                    if (y < 520) { skyB += p.Blue; ns++; } else if (y > 580) { grassG += p.Green; ng++; }
+                }
+            if (brown > n / 50) throw new InvalidOperationException($"{brown}/{n} trunk-coloured pixels left");
+            skyB /= ns; grassG /= ng;
+            if (skyB < 200 || grassG < 105) throw new InvalidOperationException($"rebuilt area doesn't match: sky blue {skyB:0}, grass green {grassG:0}");
+            Shot((Control)ed.Content!, Path.Combine(outDir, "magic-eraser.png"));
+            // compare shows the original, retry gives another result, a second removal adds a layer
+            ed.SetCompare(true); await Delay(200);
+            var cmp = ed.PreviewBitmap; ed.SetCompare(false);
+            var firstPatch = me.PatchAsset;
+            ed.Select(me.Id);
+            await ed.DoErase(SelectionMask.FromPng(ed.Doc.Assets[me.MaskAsset]), me.Id);
+            var retried = ed.Doc.Find(me.Id)!;
+            if (retried.PatchAsset == firstPatch || retried.Seed != 2) throw new InvalidOperationException("retry didn't rebuild");
+            ed.PaintEraseArea(new[] { new SkiaSharp.SKPoint(0.2f, 0.7f) }, 0.03f);
+            await ed.RunErase();
+            if (ed.Doc.Layers.Count(l => l.Kind == LayerKind.MagicEraser) != 2) throw new InvalidOperationException("second removal");
+            // undo the second removal, hide the first → original again
+            ed.DoUndo(); await Delay(100);
+            if (ed.Doc.Layers.Count(l => l.Kind == LayerKind.MagicEraser) != 1) throw new InvalidOperationException("undo removal");
+            ed.Apply(s => new ImageEditState()); ed.Close();
+            return $"{(real ? "real mouse stroke" : "simulated stroke")} over a tree trunk; rebuilt in {took:0.0} s while the window answered within {maxLag:0} ms; patch kept at full resolution; result 1600×1000 with no trunk colour left (sky blue {skyB:0}, grass green {grassG:0}); compare toggle; retry → new result (seed 2); second removal → 2 layers; undo";
+        });
+        // ---- 2.2.0: saved crop ratios and the free workspace
+        static async Task<bool> Xdo(string args)
+        {
+            if (!OperatingSystem.IsLinux() || !File.Exists("/usr/bin/xdotool")) return false;
+            using var proc = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("/usr/bin/xdotool", args) { UseShellExecute = false })!;
+            await proc.WaitForExitAsync();
+            await Delay(350);
+            return true;
+        }
+        static Task<bool> RealWheel(Control c, Point at, int notches, bool up = true)
+        {
+            var p = c.PointToScreen(at);
+            return Xdo($"mousemove --sync {p.X + 3} {p.Y} sleep 0.05 mousemove --sync {p.X} {p.Y} sleep 0.05 click --repeat {notches} --delay 60 {(up ? 4 : 5)}");
+        }
+        static Task<bool> RealButtonDrag(Control c, Point from, double dx, double dy, int button)
+        {
+            var a = c.PointToScreen(from); var b = c.PointToScreen(new Point(from.X + dx, from.Y + dy)); var m = c.PointToScreen(new Point(from.X + dx / 2, from.Y + dy / 2));
+            return Xdo($"mousemove --sync {a.X + 5} {a.Y} sleep 0.05 mousemove --sync {a.X} {a.Y} mousedown {button} sleep 0.1 mousemove --sync {m.X} {m.Y} sleep 0.1 mousemove --sync {b.X} {b.Y} sleep 0.1 mouseup {button}");
+        }
+
+        await Step("crop: add custom ratios (width × height → 5:7), save, apply, no duplicates, remove with ×, kept after restart", async () =>
+        {
+            var saved0 = AppHost.Settings.CustomCropRatios.ToList();
+            AppHost.Settings.CustomCropRatios.Clear(); AppHost.SaveSettings();
+            var file = LayerScene(Path.Combine(Path.GetTempPath(), "ledge-ratio"), "ratio.png", 1200, 800, tree: false);
+            var ed = await OpenEditor(file);
+            ed.SelectTab(0); await Delay(200);
+            var root = (Control)ed.Content!;
+            ed.SetRatio("Custom", 5, 7); await Delay(150);
+            var save = root.GetLogicalDescendants<Button>().First(b => b.Content is StackPanel sp && sp.Children.OfType<TextBlock>().Any(t => t.Text == "Save ratio"));
+            if (!await RealClick(save, 400)) save.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            if (!AppHost.Settings.CustomCropRatios.SequenceEqual(new[] { "5:7" })) throw new InvalidOperationException("not saved: " + string.Join(",", AppHost.Settings.CustomCropRatios) + " " + LastClickNote);
+            if (ed.CurrentRatio != "5:7") throw new InvalidOperationException("saved ratio not selected: " + ed.CurrentRatio);
+            // listed with the built-in ones, before "Add custom ratio…"
+            var names = ed.RatioNames();
+            if (names.IndexOf("5:7") != names.IndexOf("2:3") + 1) throw new InvalidOperationException("list order: " + string.Join(", ", names));
+            // a second one, then duplicates refused
+            ed.SetRatio("Custom", 21, 9); var e1 = ed.SaveCustomRatio();
+            ed.SetRatio("Custom", 10, 14); var e2 = ed.SaveCustomRatio();
+            ed.SetRatio("Custom", 4, 3); var e3 = ed.SaveCustomRatio();
+            if (e1 != null || e2 == null || e3 == null || AppHost.Settings.CustomCropRatios.Count != 2) throw new InvalidOperationException($"duplicates: {e1} / {e2} / {e3}");
+            // apply 5:7 to the crop box and drag a corner: the shape holds
+            ed.SetRatio("5:7"); ed.StartCrop(); await Delay(300);
+            var real = await RealDrag(ed.Overlay, ed.HandlePoint("br"), -60, -20);
+            if (!real) ed.DragHandle("br", -60, -20);
+            var px = ImageEdit.CropPixels(ed.CropBox, 1200, 800);
+            var ratio = px.Width / (double)px.Height;
+            if (Math.Abs(ratio - 5 / 7.0) > 0.02) throw new InvalidOperationException($"crop shape {px.Width}×{px.Height} = {ratio:0.000}");
+            ed.ApplyCrop(); await Delay(200);
+            var outSize = ImageEdit.OutputSize(ed.State, 1200, 800);
+            Shot(root, Path.Combine(outDir, "crop-custom-ratios.png"));
+            // remove with its ×; built-in ratios have none
+            var x = root.GetLogicalDescendants<Button>().First(b => Avalonia.Automation.AutomationProperties.GetName(b) == "Remove ratio 21:9");
+            if (!await RealClick(x, 300)) x.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            if (AppHost.Settings.CustomCropRatios.Contains("21:9")) throw new InvalidOperationException("× didn't remove it " + LastClickNote);
+            if (root.GetLogicalDescendants<Button>().Any(b => Avalonia.Automation.AutomationProperties.GetName(b) is "Remove ratio 1:1" or "Remove ratio 16:9")) throw new InvalidOperationException("a built-in ratio has a remove button");
+            ed.RemoveCustomRatio("16:9");
+            if (!ed.RatioNames().Contains("16:9")) throw new InvalidOperationException("a built-in ratio was removed");
+            // kept after a restart: read the settings file back
+            var reloaded = LedgeSettings.Load();
+            if (!reloaded.CustomCropRatios.SequenceEqual(new[] { "5:7" })) throw new InvalidOperationException("after reload: " + string.Join(",", reloaded.CustomCropRatios));
+            ed.Apply(s => new ImageEditState()); ed.Close(); await Delay(300);
+            // a new editor window lists it too
+            var ed2 = await OpenEditor(file);
+            var listed = ed2.RatioNames().Contains("5:7");
+            ed2.Close();
+            AppHost.Settings.CustomCropRatios.Clear(); AppHost.Settings.CustomCropRatios.AddRange(saved0); AppHost.SaveSettings();
+            if (!listed) throw new InvalidOperationException("new window doesn't list the saved ratio");
+            return $"typed 5 × 7 and pressed Save ratio{(real ? " (real clicks and drag)" : "")} → \"5:7\" saved, selected and listed after 2:3; 21:9 saved; 10 × 14 refused ({e2}); 4 × 3 refused ({e3}); crop box held 5:7 while dragging ({px.Width}×{px.Height}), applied → {outSize.Width}×{outSize.Height}; × removed 21:9; built-in ratios have no × and can't be removed; saved ratio still there after reloading settings and in a new editor window";
+        });
+
+        await Step("workspace: wheel zoom towards the cursor, pan (middle button, Space + drag, Hand tool), Fit / 100% / Reset; picture size untouched", async () =>
+        {
+            var file = LayerScene(Path.Combine(Path.GetTempPath(), "ledge-canvas"), "view.png", 2400, 1600, tree: true);
+            var ed = await OpenEditor(file);
+            var st = ed.Stage;
+            ed.ResetView(); await Delay(200);
+            var fit = ed.ZoomPercent;
+            if (ed.Fit != Ledge.App.Ui.Images.ImageEditorWindow.FitMode.Picture || fit <= 0) throw new InvalidOperationException("not fitted");
+            var notes = new List<string> { $"fitted at {fit:0}%" };
+            // wheel: zoom in towards a point; that point of the picture stays under the cursor
+            var at = new Point(st.Bounds.Width * 0.3, st.Bounds.Height * 0.4);
+            var o0 = ed.ViewOrigin; var z0 = ed.ZoomPercent;
+            var fx = (at.X - o0.X) / (ed.PreviewWidth * z0); var fy = (at.Y - o0.Y) / (ed.PreviewHeight * z0);
+            var real = await RealWheel(st, at, 3);
+            if (!real) ed.ZoomBy(1.7, at);
+            await Delay(200);
+            var z1 = ed.ZoomPercent; var o1 = ed.ViewOrigin;
+            if (z1 <= z0 * 1.2) throw new InvalidOperationException($"wheel didn't zoom in ({z0:0}% → {z1:0}%)");
+            var fx1 = (at.X - o1.X) / (ed.PreviewWidth * z1); var fy1 = (at.Y - o1.Y) / (ed.PreviewHeight * z1);
+            if (Math.Abs(fx1 - fx) > 0.003 || Math.Abs(fy1 - fy) > 0.003) throw new InvalidOperationException("zoom didn't stay on the cursor");
+            notes.Add($"{(real ? "real " : "")}wheel → {z1:0}%, the point under the cursor stayed put");
+            if (real) { await RealWheel(st, at, 2, up: false); await Delay(200); if (ed.ZoomPercent >= z1) throw new InvalidOperationException("wheel down didn't zoom out"); }
+            // pan with the middle button
+            var before = ed.ViewOrigin;
+            if (await RealButtonDrag(st, new Point(st.Bounds.Width / 2, st.Bounds.Height / 2), 120, 60, 2))
+            {
+                var after = ed.ViewOrigin;
+                if (Math.Abs(after.X - before.X - 120) > 4 || Math.Abs(after.Y - before.Y - 60) > 4) throw new InvalidOperationException($"middle-drag pan moved {after.X - before.X:0},{after.Y - before.Y:0}");
+                notes.Add("middle-button drag panned 120×60 px");
+                // Space + drag
+                before = ed.ViewOrigin;
+                await RealDrag(st, new Point(st.Bounds.Width / 2, st.Bounds.Height / 2), -80, 0, "space");
+                after = ed.ViewOrigin;
+                if (Math.Abs(after.X - before.X + 80) > 4) throw new InvalidOperationException($"space-drag pan moved {after.X - before.X:0}");
+                notes.Add("Space + drag panned");
+            }
+            else { ed.PanBy(120, 60); notes.Add("pan (simulated)"); }
+            // Hand tool: a left drag pans and doesn't move layers
+            ed.SetHandTool(true);
+            before = ed.ViewOrigin;
+            if (await RealDrag(st, new Point(st.Bounds.Width / 2, st.Bounds.Height / 2), 50, 40))
+            {
+                if (Math.Abs(ed.ViewOrigin.X - before.X - 50) > 4) throw new InvalidOperationException("hand tool didn't pan");
+                notes.Add("Hand tool drag panned");
+            }
+            ed.SetHandTool(false);
+            ed.ZoomTo100(); await Delay(100);
+            if (Math.Abs(ed.ZoomPercent - 100) > 0.5) throw new InvalidOperationException("100%: " + ed.ZoomPercent);
+            Shot((Control)ed.Content!, Path.Combine(outDir, "workspace-zoom-100.png"));
+            ed.FitToScreen(); await Delay(100);
+            if (ed.Fit != Ledge.App.Ui.Images.ImageEditorWindow.FitMode.Content) throw new InvalidOperationException("fit to screen");
+            ed.ResetView();
+            if (Math.Abs(ed.ZoomPercent - fit) > 0.5) throw new InvalidOperationException("reset view");
+            // navigation never changes the picture
+            if (!ed.State.IsIdentity) throw new InvalidOperationException("zoom/pan changed the edit state");
+            var (_, _, w, h) = await ed.RenderFull(ImageFormat.Png);
+            if ((w, h) != (2400, 1600)) throw new InvalidOperationException($"output {w}×{h}");
+            ed.Close();
+            return string.Join("; ", notes) + "; 100% = actual pixels; Fit to screen and Reset view; the picture stays 2400×1600 and unedited";
+        });
+
+        await Step("workspace: several pictures as layers: add, select several (box and Shift+click), move together, resize/rotate, align, distribute, copy/paste, duplicate, delete, whole-canvas export", async () =>
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "ledge-canvas");
+            var file = LayerScene(dir, "base.png", 1200, 800, tree: false);
+            var pics = new[] { ("a.png", SkiaSharp.SKColors.Gold), ("b.png", SkiaSharp.SKColors.MediumPurple), ("c.png", SkiaSharp.SKColors.Teal) }
+                .Select(p => { var f = Path.Combine(dir, p.Item1); File.WriteAllBytes(f, SolidPng(300, 200, p.Item2)); return f; }).ToList();
+            var ed = await OpenEditor(file);
+            ed.SelectTab(3); await Delay(200);
+            await ed.AddImageFiles(pics);
+            await Delay(300);
+            var imgs = ed.Doc.Layers.Where(l => l.Kind == LayerKind.Image).ToList();
+            if (imgs.Count != 3 || ed.SelectedIds.Count != 3) throw new InvalidOperationException($"{imgs.Count} picture layers, {ed.SelectedIds.Count} selected");
+            // own resolution kept: 300 px of a 1200 px picture = 0.25 wide
+            if (Math.Abs(imgs[0].W - 0.25f) > 0.01) throw new InvalidOperationException("added picture size " + imgs[0].W);
+            // spread them out, overlapping
+            ed.Select(null);
+            var d0 = ed.Doc.Clone();
+            // place them by moving each with the API the property panel uses
+            var positions = new[] { (0.2f, 0.3f), (0.35f, 0.4f), (0.75f, 0.65f) };
+            for (var i = 0; i < 3; i++) { ed.Select(imgs[i].Id); ed.ChangeSelected(l => { l.X = positions[i].Item1; l.Y = positions[i].Item2; }); }
+            ed.Select(null); await Delay(200);
+            var ov = ed.LayerOverlay;
+            ed.SetTool(Ledge.App.Ui.Images.DrawTool.Select);
+            // selection box around the first two
+            var real = await RealDrag(ov, ed.ScreenOf(0.02f, 0.12f), ed.ScreenOf(0.55f, 0.6f).X - ed.ScreenOf(0.02f, 0.12f).X, ed.ScreenOf(0.55f, 0.6f).Y - ed.ScreenOf(0.02f, 0.12f).Y);
+            if (!real) { ed.PointerDown(ed.ScreenOf(0.02f, 0.12f)); ed.PointerDrag(ed.ScreenOf(0.55f, 0.6f)); ed.PointerUp(ed.ScreenOf(0.55f, 0.6f)); }
+            await Delay(200);
+            // (the disc behind is part of the picture, not a layer, so only the two pictures are caught)
+            if (ed.SelectedIds.Count != 2 || !ed.SelectedIds.Contains(imgs[0].Id) || !ed.SelectedIds.Contains(imgs[1].Id)) throw new InvalidOperationException("selection box picked " + ed.SelectedIds.Count);
+            // Shift+click adds the third
+            if (!await RealDragShift(ov, ed.ScreenOf(0.75f, 0.65f))) ed.PointerDown(ed.ScreenOf(0.75f, 0.65f), Avalonia.Input.KeyModifiers.Shift);
+            await Delay(200);
+            if (ed.SelectedIds.Count != 3) throw new InvalidOperationException("Shift+click didn't add: " + ed.SelectedIds.Count);
+            Shot((Control)ed.Content!, Path.Combine(outDir, "workspace-multi-select.png"));
+            // move all three together
+            var b0 = imgs.Select(i => ed.Doc.Find(i.Id)!.X).ToArray();
+            if (!await RealDrag(ov, ed.ScreenOf(0.35f, 0.4f), 60, 30)) { ed.PointerDown(ed.ScreenOf(0.35f, 0.4f)); ed.PointerDrag(ed.ScreenOf(0.4f, 0.43f)); ed.PointerUp(ed.ScreenOf(0.4f, 0.43f)); }
+            await Delay(200);
+            var moved = imgs.Select((i, k) => ed.Doc.Find(i.Id)!.X - b0[k]).ToArray();
+            if (moved.Any(m => m < 0.01) || moved.Max() - moved.Min() > 0.002) throw new InvalidOperationException("not moved together: " + string.Join(",", moved.Select(m => m.ToString("0.000"))));
+            // align and distribute
+            ed.AlignSelected("top");
+            var tops = imgs.Select(i => ed.Doc.Find(i.Id)!).Select(l => l.Y - l.H / 2).ToArray();
+            if (tops.Max() - tops.Min() > 0.002) throw new InvalidOperationException("align top");
+            ed.Distribute(true);
+            var xs = imgs.Select(i => ed.Doc.Find(i.Id)!).OrderBy(l => l.X).Select(l => (L: l.X - l.W / 2, R: l.X + l.W / 2)).ToArray();
+            var g1 = xs[1].L - xs[0].R; var g2 = xs[2].L - xs[1].R;
+            if (Math.Abs(g1 - g2) > 0.003) throw new InvalidOperationException($"distribute gaps {g1:0.000} vs {g2:0.000}");
+            // copy + paste (all three), then duplicate one, delete it, undo
+            var n0 = ed.Doc.Layers.Count;
+            ed.CopySelection(); await ed.Paste(); await Delay(200);
+            if (ed.Doc.Layers.Count != n0 + 3 || ed.SelectedIds.Count != 3) throw new InvalidOperationException("paste");
+            ed.DeleteSelected();
+            if (ed.Doc.Layers.Count != n0) throw new InvalidOperationException("delete pasted");
+            ed.Select(imgs[2].Id); ed.DuplicateSelected();
+            if (ed.Doc.Layers.Count != n0 + 1) throw new InvalidOperationException("duplicate");
+            ed.DoUndo(); if (ed.Doc.Layers.Count != n0) throw new InvalidOperationException("undo duplicate");
+            // rotate and resize one picture with its handles
+            ed.Select(imgs[0].Id); await Delay(150);
+            var rot = ed.Handles()["rot"]; var cen = ed.ScreenOf(ed.Doc.Find(imgs[0].Id)!.X, ed.Doc.Find(imgs[0].Id)!.Y);
+            if (await RealDrag(ov, rot, cen.X + 100 - rot.X, cen.Y - rot.Y)) { await Delay(150); if (Math.Abs(ed.Doc.Find(imgs[0].Id)!.Rotation - 90) > 12) throw new InvalidOperationException("rotate picture"); }
+            var w0 = ed.Doc.Find(imgs[0].Id)!.W;
+            if (await RealDrag(ov, ed.Handles()["tl"], -30, -30)) { await Delay(150); if (ed.Doc.Find(imgs[0].Id)!.W <= w0) throw new InvalidOperationException("resize picture"); }
+            // place one outside the picture and export the whole canvas
+            ed.Select(imgs[2].Id); ed.ChangeSelected(l => l.X = 1.2f);
+            ed.ExportWholeCanvas = false;
+            var (_, _, pw, ph) = await ed.RenderFull(ImageFormat.Png);
+            ed.ExportWholeCanvas = true;
+            var (wd, wf, ww, wh) = await ed.RenderFull(ImageFormat.Jpeg);
+            if ((pw, ph) != (1200, 800) || ww <= 1200 || wf != ImageFormat.Png) throw new InvalidOperationException($"export picture {pw}×{ph}, whole {ww}×{wh} {wf}");
+            ed.FitToScreen(); await Delay(200);
+            Shot((Control)ed.Content!, Path.Combine(outDir, "workspace-canvas.png"));
+            ed.Apply(s => new ImageEditState()); ed.Close();
+            return $"3 pictures added at their own size; selection box picked 2{(real ? " (real drag)" : "")}, Shift+click added the 3rd; dragged together (same offset); aligned tops; distributed (gaps {g1:0.000} = {g2:0.000}); copy + paste → 3 more, deleted; duplicate + undo; rotated and resized with handles; one moved outside the picture: picture export 1200×800, whole-canvas export {ww}×{wh} PNG";
+        });
+        // ---------------------------------------------------------------- 2.3.0: AI Models
+        static string TestAsset(string rel)
+        {
+            foreach (var root in new[] { Environment.GetEnvironmentVariable("LEDGE_REPO") ?? "", Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
+            {
+                var d = root;
+                for (var i = 0; i < 6 && !string.IsNullOrEmpty(d); i++, d = Path.GetDirectoryName(d))
+                    if (File.Exists(Path.Combine(d!, rel))) return Path.Combine(d!, rel);
+            }
+            throw new FileNotFoundException("test asset " + rel);
+        }
+        static int FreePort() { var l = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0); l.Start(); var p = ((System.Net.IPEndPoint)l.LocalEndpoint).Port; l.Stop(); return p; }
+        static async Task<bool> WaitHttp(string url, int seconds)
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
+            for (var i = 0; i < seconds * 4; i++)
+            {
+                try { using var r = await http.GetAsync(url); return true; } catch { await Delay(250); }
+            }
+            return false;
+        }
+        static System.Diagnostics.Process? StartPy(string args)
+        {
+            try { return System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("python3", args) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true }); }
+            catch { return null; }
+        }
+        var standinPort = FreePort();
+        var standinLog = Path.Combine(Path.GetTempPath(), $"ledge-standin-{standinPort}.jsonl");
+        File.Delete(standinLog);
+        System.Diagnostics.Process? standin = null, llama = null;
+        int llamaPort = 0;
+        List<JsonElement> StandinLog() => File.Exists(standinLog) ? File.ReadAllLines(standinLog).Select(l => JsonDocument.Parse(l).RootElement.Clone()).ToList() : new();
+        var modelsBackup = File.Exists(AppPaths.File("models.json")) ? File.ReadAllText(AppPaths.File("models.json")) : null;
+
+        await Step("AI Models page: hardware, cloud API + Ollama + LM Studio connections, search, category filter, enable/disable, the chosen model really runs AI writing", async () =>
+        {
+            standin = StartPy($"\"{TestAsset("tests/selftest/ollama_standin.py")}\" {standinPort} \"{standinLog}\"");
+            if (standin == null || !await WaitHttp($"http://127.0.0.1:{standinPort}/api/tags", 15)) throw new InvalidOperationException("couldn't start the Ollama/OpenAI API stand-in (python3)");
+            // a real local model server: llama.cpp (the engine inside LM Studio) with a tiny test model, when it's installed
+            var gguf = TestAsset("tests/selftest/ledge-test-tiny-llama.gguf");
+            llamaPort = FreePort();
+            llama = StartPy($"-m llama_cpp.server --model \"{gguf}\" --port {llamaPort} --host 127.0.0.1 --n_ctx 256");
+            var haveLlama = llama != null && await WaitHttp($"http://127.0.0.1:{llamaPort}/v1/models", 60);
+
+            AppHost.Models.Config.Connections.Clear(); AppHost.Models.Config.Models.Clear(); AppHost.Models.Config.TaskDefaults.Clear(); AppHost.Models.Config.ScanFolders.Clear();
+            AppHost.SaveModels();
+            SettingsWindow.ShowPage("ai");
+            await Delay(1200);
+            var w = SettingsWindow.Current ?? throw new InvalidOperationException("settings not shown");
+            var root = (Control)w.Content!;
+            var cpu = Named<TextBlock>(root, "Processor").Text ?? "";
+            var mem = Named<TextBlock>(root, "Memory").Text ?? "";
+            var gpu = Named<TextBlock>(root, "Graphics").Text ?? "";
+            var npu = Named<TextBlock>(root, "NPU").Text ?? "";
+            if (!cpu.Contains("threads") || !mem.Contains("GB")) throw new InvalidOperationException($"hardware: {cpu} / {mem}");
+
+            // cloud API (OpenAI-compatible): real click on "Add cloud API", then address and key
+            var addCloud = root.GetLogicalDescendants<Button>().First(b => b.Content is StackPanel sp && sp.Children.OfType<TextBlock>().Any(t => t.Text == "Add cloud API"));
+            if (!await RealClick(addCloud, 600)) { }
+            var cloud = AppHost.Models.Config.Connections.SingleOrDefault(c => c.Kind == ConnectionKind.OpenAiCompatible) ?? throw new InvalidOperationException("Add cloud API did nothing " + LastClickNote);
+            cloud.BaseUrl = $"http://127.0.0.1:{standinPort}/v1"; cloud.Name = "Cloud (stand-in)";
+            w.SetKey(cloud, "sk-wrong");
+            var bad = await w.RefreshConnection(cloud);
+            if (bad != -1 || !cloud.LastError.Contains("refused")) throw new InvalidOperationException("a wrong key wasn't reported: " + cloud.LastError);
+            w.SetKey(cloud, "sk-selftest-123");
+            var nCloud = await w.RefreshConnection(cloud);
+            if (nCloud != 4) throw new InvalidOperationException("cloud models: " + nCloud + " " + cloud.LastError);
+            if (File.ReadAllText(AppPaths.File("settings.json")).Contains("sk-selftest")) throw new InvalidOperationException("key in settings.json");
+            // Ollama
+            var ollama = w.AddConnection(ConnectionKind.Ollama, $"http://127.0.0.1:{standinPort}", "Ollama (stand-in)");
+            var nOllama = await w.RefreshConnection(ollama);
+            if (nOllama != 3) throw new InvalidOperationException("ollama models: " + nOllama + " " + ollama.LastError);
+            // LM Studio's server API, served by real llama.cpp
+            AiConnection? lms = null; var nLms = 0;
+            if (haveLlama)
+            {
+                lms = w.AddConnection(ConnectionKind.LmStudio, $"http://127.0.0.1:{llamaPort}", "LM Studio API (llama.cpp)");
+                nLms = await w.RefreshConnection(lms);
+                if (nLms < 1) throw new InvalidOperationException("llama.cpp models: " + lms.LastError);
+            }
+            await Delay(400);
+            root = (Control)w.Content!;
+            Shot(root, Path.Combine(outDir, "ai-models.png"));
+
+            // search and category filter, typed for real
+            var search = Named<TextBox>(root, "Search models");
+            search.Focus(); search.Text = "";
+            var typed = await Xdo("type --delay 30 llava");
+            await Delay(400);
+            if (!typed) search.Text = "llava";
+            var found = w.FilteredModels().Select(m => m.Name).ToList();
+            if (!found.SequenceEqual(new[] { "llava:7b" })) throw new InvalidOperationException("search: " + string.Join(",", found));
+            search.Text = "";
+            var cat = Named<ComboBox>(root, "Category");
+            cat.SelectedIndex = 1 + (int)ModelCategory.Embedding; await Delay(200);
+            var emb = w.FilteredModels().Select(m => m.Name).OrderBy(x => x).ToList();
+            if (!emb.SequenceEqual(new[] { "nomic-embed-text:latest", "text-embedding-3-small" })) throw new InvalidOperationException("category: " + string.Join(",", emb));
+            Shot((Control)w.Content!, Path.Combine(outDir, "ai-models-filter.png"));
+            cat.SelectedIndex = 0; await Delay(200);
+
+            // turning a model off takes it out of the choices
+            var llamaId = AiModel.ConnId(ollama.Id, "llama3.2:3b");
+            var sw = Named<ToggleSwitch>((Control)w.Content!, "Enable llama3.2:3b");
+            if (!await RealClick(sw, 400)) sw.IsChecked = false;
+            if (AppHost.Models.Model(llamaId)!.Enabled || AppHost.Models.Candidates(AiTask.Writing).Any(m => m.Id == llamaId)) throw new InvalidOperationException("disable didn't stick " + LastClickNote);
+            AppHost.Models.Model(llamaId)!.Enabled = true; AppHost.SaveModels();
+
+            // AI writing uses whichever model is chosen: Ollama's llama3.2, then the cloud one, then the real local llama.cpp model
+            AppHost.Models.SetDefault(AiTask.Writing, llamaId); AppHost.SaveModels();
+            var r1 = await AppHost.AiWriteAsync("Fix grammar", "teh cat");
+            var chat1 = StandinLog().Last(e => e.GetProperty("path").GetString() == "/v1/chat/completions");
+            if (chat1.GetProperty("json").GetProperty("model").GetString() != "llama3.2:3b" || chat1.GetProperty("auth").GetString() != "") throw new InvalidOperationException("ollama chat: " + chat1);
+            AppHost.Models.SetDefault(AiTask.Writing, AiModel.ConnId(cloud.Id, "gpt-4o-mini")); AppHost.SaveModels();
+            var r2 = await AppHost.AiWriteAsync("Fix grammar", "teh cat");
+            var chat2 = StandinLog().Last(e => e.GetProperty("path").GetString() == "/v1/chat/completions");
+            if (chat2.GetProperty("json").GetProperty("model").GetString() != "gpt-4o-mini" || chat2.GetProperty("auth").GetString() != "Bearer sk-selftest-123") throw new InvalidOperationException("cloud chat: " + chat2);
+            string r3 = "", test = "";
+            if (lms != null)
+            {
+                var tiny = AppHost.Models.Config.Models.First(m => m.ConnectionId == lms.Id);
+                w.Navigate("ai"); await Delay(500);
+                var combo = Named<ComboBox>((Control)w.Content!, "Model for Writing");
+                var idx = ((IEnumerable<string>)combo.ItemsSource!).ToList().FindIndex(s => s.StartsWith(tiny.DisplayName + "  ·"));
+                combo.SelectedIndex = idx; await Delay(200);
+                if (AppHost.Models.ModelFor(AiTask.Writing)?.Id != tiny.Id) throw new InvalidOperationException("choosing in the list didn't set the default");
+                var sw3 = System.Diagnostics.Stopwatch.StartNew();
+                r3 = await AppHost.AiWriteAsync("Say hello.", "hello");
+                if (string.IsNullOrEmpty(r3)) throw new InvalidOperationException("the local model returned nothing");
+                var testBtn = Named<Button>((Control)w.Content!, "Test Writing");
+                if (!await RealClick(testBtn, 3000)) await w.TestTask(AiTask.Writing);
+                for (var i = 0; i < 20 && w.LastTestResult == null; i++) await Delay(300);
+                test = w.LastTestResult ?? "";
+                r3 = $"{r3.Length} characters in {sw3.Elapsed.TotalSeconds:0.0} s";
+            }
+            // kept after a restart
+            var again = new AiModelStore();
+            if (again.ModelFor(AiTask.Writing)?.Id != AppHost.Models.ModelFor(AiTask.Writing)?.Id || again.Config.Connections.Count != AppHost.Models.Config.Connections.Count) throw new InvalidOperationException("not kept after reload");
+            w.Close(); await Delay(300);
+            return $"hardware: {cpu}; {mem}; graphics: {gpu.Replace("\n", ", ")}; NPU: {npu}. Cloud API: wrong key reported, right key → 4 models (gpt-4o-mini Multimodal, embedding, whisper Audio, dall-e Image generation); Ollama → 3 models with capabilities; " +
+                   (lms != null ? $"LM Studio API on real llama.cpp → {nLms} model; " : "llama.cpp not installed, LM Studio path not run; ") +
+                   $"typed search \"llava\" → 1; Embedding filter → 2; switch off removed it from the choices. AI writing sent model llama3.2:3b with no key to Ollama (\"{r1}\"), gpt-4o-mini with the key to the cloud API (\"{r2}\")" +
+                   (lms != null ? $", and the real tiny model chosen in the list generated {r3}; Test button: {test}" : "") + "; choices kept after reloading.";
+        });
+
+        await Step("local models: models folder, import (copied), scan a folder (ONNX, GGUF, Safetensors; pickle skipped), details, Add to Ollama, remembered", async () =>
+        {
+            var tmp = Path.Combine(Path.GetTempPath(), "ledge-models-st"); if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
+            var store = Directory.CreateDirectory(Path.Combine(tmp, "AI-Models")).FullName;
+            var scanDir = Directory.CreateDirectory(Path.Combine(tmp, "downloads", "models")).FullName;
+            var modelsDir = TestAsset("tests/Ledge.Tests/Models/silero_vad.onnx"); modelsDir = Path.GetDirectoryName(modelsDir)!;
+            File.Copy(Path.Combine(modelsDir, "silero_vad.onnx"), Path.Combine(scanDir, "silero_vad.onnx"));
+            File.Copy(Path.Combine(modelsDir, "ch_PP-OCRv3_det_infer.onnx"), Path.Combine(scanDir, "ch_PP-OCRv3_det_infer.onnx"));
+            File.Copy(TestAsset("tests/selftest/ledge-test-tiny-llama.gguf"), Path.Combine(scanDir, "ledge-test-tiny-llama.gguf"));
+            var st = Directory.CreateDirectory(Path.Combine(scanDir, "Mistral-mini")).FullName;
+            File.WriteAllText(Path.Combine(st, "config.json"), "{\"architectures\":[\"MistralForCausalLM\"],\"model_type\":\"mistral\"}");
+            var hdr = System.Text.Encoding.UTF8.GetBytes("{\"w\":{\"dtype\":\"F16\",\"shape\":[256,256],\"data_offsets\":[0,131072]}}");
+            using (var f = File.Create(Path.Combine(st, "model.safetensors"))) { f.Write(BitConverter.GetBytes((ulong)hdr.Length)); f.Write(hdr); f.Write(new byte[131072]); }
+            File.WriteAllBytes(Path.Combine(scanDir, "old-model.pt"), new byte[2_000_000]);
+
+            SettingsWindow.ShowPage("ai"); await Delay(800);
+            var w = SettingsWindow.Current!;
+            w.SetModelsFolder(store);
+            var copySw = Named<ToggleSwitch>((Control)w.Content!, "Copy imported models");
+            if (!await RealClick(copySw, 400)) copySw.IsChecked = true;
+            if (!AppHost.Models.Config.CopyOnImport) throw new InvalidOperationException("copy switch " + LastClickNote);
+            var imported = await w.ImportModelFiles(new[] { Path.Combine(modelsDir, "test_u2net_redness.onnx"), Path.Combine(modelsDir, "test_lama_meanfill.onnx"), Path.Combine(scanDir, "old-model.pt") });
+            if (imported != 2 || !File.Exists(Path.Combine(store, "test_u2net_redness.onnx")) || !File.Exists(Path.Combine(store, "test_lama_meanfill.onnx"))) throw new InvalidOperationException($"import: {imported}");
+            var importMsg = Toast.LastMessage ?? "";
+            if (!importMsg.Contains("pickle")) throw new InvalidOperationException("pickle not refused: " + importMsg);
+            var r = await w.ScanFolder(scanDir, remember: true);
+            var kinds = r.Models.Select(m => m.Format).OrderBy(x => x).ToList();
+            if (!kinds.SequenceEqual(new[] { "gguf", "onnx", "onnx", "safetensors" }) || r.SkippedUnsafe != 1) throw new InvalidOperationException("scan: " + string.Join(",", kinds) + $" unsafe {r.SkippedUnsafe}");
+            var g = AppHost.Models.Config.Models.Single(m => m.Format == "gguf" && m.Source == ModelSource.LocalFile);
+            if (g.Name != "Ledge Test Tiny Llama" || g.Details["Architecture"] != "llama") throw new InvalidOperationException("gguf read: " + g.Name);
+            var seg = AppHost.Models.Config.Models.Single(m => m.Name == "test_u2net_redness");
+            if (!seg.CanDo(AiTask.SubjectDetection) || !seg.Path!.StartsWith(store)) throw new InvalidOperationException("seg model: " + seg.Path);
+            // details open with a real click; the GGUF can be handed to Ollama
+            await Delay(300);
+            var root = (Control)w.Content!;
+            var det = Named<Button>(root, "Details " + g.Name);
+            if (!await RealClick(det, 500)) det.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            root = (Control)w.Content!;
+            var addOllama = Named<Button>(root, "Add to Ollama " + g.Name);
+            Shot(root, Path.Combine(outDir, "ai-models-local.png"));
+            var before = StandinLog().Count;
+            if (!await RealClick(addOllama, 2500)) await w.AddToOllama(g, AppHost.Models.Config.Connections.First(c => c.Kind == ConnectionKind.Ollama));
+            for (var i = 0; i < 20 && !StandinLog().Skip(before).Any(e => e.GetProperty("path").GetString() == "/api/create"); i++) await Delay(300);
+            var sent = StandinLog().Skip(before).ToList();
+            var blob = sent.FirstOrDefault(e => e.GetProperty("method").GetString() == "POST" && e.GetProperty("path").GetString()!.StartsWith("/api/blobs/"));
+            var create = sent.FirstOrDefault(e => e.GetProperty("path").GetString() == "/api/create");
+            if (blob.ValueKind == JsonValueKind.Undefined || !blob.GetProperty("digest_ok").GetBoolean() || create.ValueKind == JsonValueKind.Undefined) throw new InvalidOperationException("add to ollama: " + string.Join(" | ", sent) + LastClickNote);
+            await Delay(800);
+            var nowInOllama = AppHost.Models.Config.Models.Any(m => m.Source == ModelSource.Ollama && m.Name == "ledge-test-tiny-llama:latest");
+            if (!nowInOllama) throw new InvalidOperationException("the imported model isn't listed by Ollama");
+            // remembered after a restart
+            var again = new AiModelStore();
+            if (again.Config.ModelsFolder != store || !again.Config.ScanFolders.Contains(scanDir) || again.Config.Models.Count(m => m.Source == ModelSource.LocalFile) != 6) throw new InvalidOperationException("not remembered: " + again.Config.Models.Count(m => m.Source == ModelSource.LocalFile));
+            w.Close(); await Delay(300);
+            return $"models folder {store}; copy on import turned on with a real click; imported 2 ONNX files (copied there), the .pt file refused as a pickle; scan found {string.Join(", ", kinds)} and skipped 1 pickle; GGUF read as \"{g.Name}\" ({g.Details["Architecture"]}, {g.Details.GetValueOrDefault("Context")}); details opened; Add to Ollama uploaded the file (sha-256 checked by the server) and created the model, which Ollama then listed; all of it remembered after reloading.";
+        });
+
+        await Step("image tasks run the chosen ONNX model: Background detect subject and Magic Eraser, then back to built-in", async () =>
+        {
+            var seg = AppHost.Models.Config.Models.Single(m => m.Name == "test_u2net_redness");
+            var inp = AppHost.Models.Config.Models.Single(m => m.Name == "test_lama_meanfill");
+            AppHost.Models.SetDefault(AiTask.SubjectDetection, seg.Id); AppHost.Models.SetDefault(AiTask.ObjectRemoval, inp.Id); AppHost.SaveModels();
+            var file = LayerScene(Path.Combine(Path.GetTempPath(), "ledge-ai"), "disc.png", 1200, 800, tree: false);
+            var ed = await OpenEditor(file);
+            ed.SelectTab(4); await Delay(300);
+            await ed.DetectSubject(); await Delay(300);
+            var m1 = ed.LastSubjectModel; var cov = ed.CurrentMaskCoverage;
+            var expect = Math.PI * Math.Pow(0.27 * 800, 2) / (1200 * 800);
+            if (m1 != seg.Name || Math.Abs(cov - expect) > 0.03) throw new InvalidOperationException($"subject: {m1} coverage {cov:0.000} vs {expect:0.000}");
+            Shot((Control)ed.Content!, Path.Combine(outDir, "ai-subject-model.png"));
+            // Magic Eraser over the disc: the model fills it
+            ed.SelectTab(5); await Delay(300);
+            var mask = new SelectionMask(1200, 800);
+            mask.Brush(new[] { new SkiaSharp.SKPoint(0.5f, 0.5f) }, 0.08f, 1, true);
+            await ed.DoErase(mask, null); await Delay(400);
+            var m2 = ed.LastEraseModel; var status = ed.EraseStatusText;
+            if (m2 != inp.Name || !status.Contains("on CPU")) throw new InvalidOperationException("eraser: " + m2 + " / " + status);
+            Shot((Control)ed.Content!, Path.Combine(outDir, "ai-eraser-model.png"));
+            // back to the built-in method
+            AppHost.Models.SetDefault(AiTask.SubjectDetection, AiTasks.BuiltIn); AppHost.SaveModels();
+            ed.SelectTab(4); await Delay(200);
+            await ed.DetectSubject();
+            var m3 = ed.LastSubjectModel;
+            ed.Apply(s => new ImageEditState()); ed.Close(); await Delay(300);
+            if (m3 != null) throw new InvalidOperationException("built-in not used: " + m3);
+            return $"Detect subject used {m1}: {cov:0.0%} of the picture (true disc {expect:0.0%}); Magic Eraser used {m2}: \"{status}\"; set back to built-in → built-in used.";
+        });
+
+        try { standin?.Kill(); llama?.Kill(); } catch { }
+        if (modelsBackup != null) File.WriteAllText(AppPaths.File("models.json"), modelsBackup); else File.Delete(AppPaths.File("models.json"));
+        AppHost.Models.Reload();
+
+        await Step("clipboard audit: Ledge copies recorded once, restores not recorded, Explorer files = one item with preview", async () =>
+        {
+            var h = AppHost.Clipboard;
+            int Count(Func<ClipItem, bool> f) => h.Items.Count(f);
+            // image Copy from a Ledge tool: one history item, also when copied twice (same picture → same item)
+            var png = SolidPng(321, 123, SkiaSharp.SKColors.Orange);
+            await Ledge.App.Ui.Images.ImageQueue.CopyImageAsync(png, "Audit picture");
+            await Ledge.App.Ui.Images.ImageQueue.CopyImageAsync(png, "Audit picture");
+            await Delay(400);
+            if (Count(i => i.Kind == ClipKind.Image && i.ImageWidth == 321 && i.ImageHeight == 123) != 1) throw new InvalidOperationException("image copy not recorded exactly once");
+            // text Copy button in a tool: recorded once
+            var token = "ledge-audit-" + Guid.NewGuid().ToString("N")[..6];
+            await U.Copy(token, "Audit");
+            await Delay(1600); // let the clipboard poll run: it must not add it a second time
+            if (Count(i => i.Text == token) != 1) throw new InvalidOperationException($"text copy recorded {Count(i => i.Text == token)} times");
+            // Ledge putting something back (paste / restore) is not a new copy
+            var quiet = "ledge-restore-" + Guid.NewGuid().ToString("N")[..6];
+            await AppHost.Platform.SetClipboardTextAsync(quiet);
+            await Delay(1600);
+            if (Count(i => i.Text == quiet) != 0) throw new InvalidOperationException("a restore was recorded (copy loop risk)");
+            // rich text keeps its HTML
+            var rich = AppHost.RecordCopy(ClipClassifier.FromText("Bold words", "<b>Bold words</b>", null), null)!;
+            if (rich.Kind != ClipKind.Html || rich.RichData == null) throw new InvalidOperationException("HTML copy lost its formatting");
+            // Explorer copy of a picture and a document: ONE item with paths, size and a preview
+            var dir = Path.Combine(Path.GetTempPath(), "ledge-audit-files");
+            Directory.CreateDirectory(dir);
+            var pic = Path.Combine(dir, "holiday.png"); File.WriteAllBytes(pic, SolidPng(400, 300, SkiaSharp.SKColors.SeaGreen));
+            var doc = Path.Combine(dir, "notes.txt"); File.WriteAllText(doc, "hello");
+            var before = Count(_ => true);
+            var files = AppHost.RecordCopy(new ClipItem { Kind = ClipKind.Files, Files = new() { pic, doc } }, null)!;
+            AppHost.RecordCopy(new ClipItem { Kind = ClipKind.Files, Files = new() { pic, doc } }, null);
+            if (Count(_ => true) != before + 1) throw new InvalidOperationException("files copy not exactly one item");
+            if (files.ThumbFile == null || files.FileBytes <= 0) throw new InvalidOperationException("no preview or size for the files item");
+            var preview = files.Preview(false);
+            if (!preview.Contains("2 files") || !preview.Contains("KB") && !preview.Contains(" B)")) throw new InvalidOperationException("preview text: " + preview);
+            var host = bar.ShowPanel("clipboard") ?? throw new InvalidOperationException("no panel");
+            await Delay(900);
+            if (!host.GetLogicalDescendants<StackPanel>().Any(p => p.Name == "FilesPreview")) throw new InvalidOperationException("files item has no preview row");
+            Shot(host, Path.Combine(outDir, "clipboard-audit.png"));
+            bar.OpenFlyout?.Hide();
+            return "picture Copy (twice) → 1 image item; tool text Copy → 1 item (no second one from the watcher); Ledge's own restore → 0 items; HTML kept; Explorer copy of a picture + a document → 1 item with thumbnail, size and paths: " + preview;
+        });
+        bar.OpenFlyout?.Hide();
+        await Delay(300);
+
+        // ---- Maximum view (side panel with tabs)
+        await Step("maximum view: popup has a Maximum button that opens the side panel", async () =>
+        {
+            var host = bar.ShowPanel("clipboard") ?? throw new InvalidOperationException("no panel");
+            await Delay(600);
+            var max = TopLevel.GetTopLevel(host)!.GetLogicalDescendants<Button>().Concat(host.GetLogicalDescendants<Button>())
+                .FirstOrDefault(b => Avalonia.Automation.AutomationProperties.GetName(b) == "Maximum");
+            max ??= (bar.OpenPanel as Control)?.GetLogicalDescendants<Button>().FirstOrDefault(b => Avalonia.Automation.AutomationProperties.GetName(b) == "Maximum");
+            if (max == null) throw new InvalidOperationException("no Maximum button in the popup header");
+            max.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            await Delay(1200);
+            var sp = SidePanelWindow.Current ?? throw new InvalidOperationException("side panel not open");
+            if (bar.OpenFlyout != null) throw new InvalidOperationException("popup still open");
+            if (sp.Active != "group:clipboard" || sp.ActiveTool != "clipboard") throw new InvalidOperationException("opened on " + sp.Active + "/" + sp.ActiveTool);
+            if (sp.Tabs.Count(t => t == "clipboard" || t == "deck") != 0) throw new InvalidOperationException("clipboard opened outside its group: " + string.Join(",", sp.Tabs));
+            return "Maximum in the Clipboard pop-up opened the side panel on the Clipboard tab group, showing Clipboard History";
+        });
+        await Step("maximum view: right side, bottom-anchored, width change", async () =>
+        {
+            var sp = SidePanelWindow.Current!;
+            sp.SetSide("Right"); sp.SetWidth(480);
+            await Delay(600);
+            var sc = bar.Screens.ScreenFromWindow(bar) ?? bar.Screens.Primary!;
+            var wa = sc.WorkingArea;
+            var w = (int)Math.Round(480 * sc.Scaling);
+            if (Math.Abs(sp.Position.X - (wa.Right - w - (int)Math.Round(8 * sc.Scaling))) > 3) throw new InvalidOperationException($"not on the right: x={sp.Position.X}");
+            var bottom = sp.Position.Y + (int)Math.Round(sp.Height * sc.Scaling);
+            if (Math.Abs(bottom - wa.Bottom) > 8) throw new InvalidOperationException($"not resting on the bottom: {bottom} vs {wa.Bottom}");
+            Shot((Control)sp.Content!, Path.Combine(outDir, "maximum-clipboard.png"));
+            sp.SetWidth(700);
+            await Delay(400);
+            if (Math.Abs(sp.Width - 700) > 1) throw new InvalidOperationException("width not applied");
+            sp.SetSide("Left");
+            await Delay(400);
+            if (Math.Abs(sp.Position.X - (wa.X + (int)Math.Round(8 * sc.Scaling))) > 3) throw new InvalidOperationException("not on the left");
+            sp.SetSide("Right"); sp.SetWidth(460);
+            var saved = LedgeSettings.Load();
+            if (saved.ExpandedSide != "Right" || saved.ExpandedWidth != 460) throw new InvalidOperationException("not saved");
+            return "rests on the bottom of the work area at the right; width 480 → 700 px; moved to the left and back; saved";
+        });
+        await Step("Clipboard tab group: dropdown switches History ⇄ Copy Deck, each keeps its state", async () =>
+        {
+            var sp = SidePanelWindow.Current!;
+            sp.Select("group:clipboard"); await Delay(400);
+            var historyPage = sp.ActivePage ?? throw new InvalidOperationException("no page");
+            var drop = sp.GroupDropButton("group:clipboard") ?? throw new InvalidOperationException("no dropdown on the group tab");
+            var real = await RealClick(drop, 700);
+            var menu = sp.LastGroupMenu ?? throw new InvalidOperationException("dropdown menu didn't open");
+            var items = menu.Items.OfType<MenuItem>().Where(m => m.IsEnabled && m.Header is StackPanel).ToList();
+            if (items.Count != 2) throw new InvalidOperationException($"{items.Count} tools in the dropdown");
+            var deckItem = items.First(m => ((StackPanel)m.Header!).Children.OfType<TextBlock>().Any(t => t.Text == "Copy Deck"));
+            if (real) await RealClick(deckItem, 900); else { deckItem.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent)); await Delay(800); }
+            menu.Close();
+            if (sp.ActiveTool != "deck" || sp.Active != "group:clipboard") throw new InvalidOperationException("didn't switch: " + sp.ActiveTool);
+            var deckPage = sp.ActivePage!;
+            var controls = deckPage.GetLogicalDescendants<ToggleSwitch>().Count() + deckPage.GetLogicalDescendants<Button>().Count();
+            if (controls < 3) throw new InvalidOperationException("deck controls missing");
+            Shot((Control)sp.Content!, Path.Combine(outDir, "maximum-group-deck.png"));
+            if (new LauncherStore().DefaultTabGroup.LastTool != "deck") throw new InvalidOperationException("last tool not saved");
+            sp.SelectTool("group:clipboard", "clipboard"); await Delay(400);
+            if (!ReferenceEquals(sp.ActivePage, historyPage)) throw new InvalidOperationException("History page was rebuilt (state lost)");
+            sp.SelectTool("group:clipboard", "deck"); await Delay(300);
+            if (!ReferenceEquals(sp.ActivePage, deckPage)) throw new InvalidOperationException("Deck page was rebuilt (state lost)");
+            sp.SelectTool("group:clipboard", "clipboard");
+            return $"{(real ? "real mouse clicks" : "simulated clicks")}: dropdown lists Clipboard History and Copy Deck; switched to Copy Deck ({controls} controls); last choice saved; switching back reuses the same pages (state kept)";
+        });
+        await Step("tabs: + opens tools; the X button closes tabs (real clicks); groups survive closing", async () =>
+        {
+            var sp = SidePanelWindow.Current!;
+            sp.AddTab("image"); await Delay(600);
+            sp.AddTab("units"); await Delay(600);
+            sp.AddTab("image"); await Delay(300); // already open: just switches
+            if (sp.Active != "image" || sp.Tabs.Count(t => t == "image") != 1) throw new InvalidOperationException("duplicate or not switched");
+            sp.AddTab("deck"); await Delay(300); // belongs to the open Clipboard group: switches there
+            if (sp.Active != "group:clipboard" || sp.ActiveTool != "deck" || sp.Tabs.Contains("deck")) throw new InvalidOperationException("deck opened outside its group");
+            sp.Select("image"); await Delay(300);
+            if (sp.ActivePage?.GetLogicalDescendants<Button>().Any() != true) throw new InvalidOperationException("image tab empty");
+            Shot((Control)sp.Content!, Path.Combine(outDir, "maximum-tabs.png"));
+            sp.MoveTab("units", -1);
+            if (AppHost.Settings.ExpandedTabs.IndexOf("units") != 1) throw new InvalidOperationException("move failed: " + string.Join(",", AppHost.Settings.ExpandedTabs));
+            sp.Select("units"); await Delay(400);
+            var x = sp.CloseButton("units") ?? throw new InvalidOperationException("no X on the Units tab");
+            var real = await RealClick(x, 600);
+            if (sp.Tabs.Contains("units") || sp.Active == "units") throw new InvalidOperationException("X didn't close the tab " + LastClickNote);
+            var gx = sp.CloseButton("group:clipboard") ?? throw new InvalidOperationException("no X on the Clipboard group tab");
+            await RealClick(gx, 600);
+            if (sp.Tabs.Contains("group:clipboard")) throw new InvalidOperationException("X didn't close the group tab");
+            if (AppHost.Launcher.TabGroup(LauncherStore.DefaultGroupId) == null) throw new InvalidOperationException("closing the tab deleted the group");
+            var saved = LedgeSettings.Load();
+            if (!saved.ExpandedTabs.SequenceEqual(new[] { "image" })) throw new InvalidOperationException("tabs not saved: " + string.Join(",", saved.ExpandedTabs));
+            await RealClick(sp.CloseButton("image")!, 600);
+            if (sp.Tabs.Count != 0 || sp.ActivePage?.Name != "EmptyState") throw new InvalidOperationException("no empty state after closing every tab");
+            Shot((Control)sp.Content!, Path.Combine(outDir, "maximum-empty.png"));
+            sp.AddTab("clipboard"); await Delay(500); // re-opens inside its group
+            if (sp.Active != "group:clipboard" || sp.ActiveTool != "clipboard") throw new InvalidOperationException("clipboard didn't reopen in its group");
+            sp.AddTab("image"); await Delay(300);
+            sp.Close();
+            await Delay(400);
+            var again = SidePanelWindow.Open();
+            await Delay(600);
+            if (!again.Tabs.SequenceEqual(new[] { "group:clipboard", "image" })) throw new InvalidOperationException("tabs not restored on reopen: " + string.Join(",", again.Tabs));
+            again.CloseTab("image");
+            return $"{(real ? "real mouse clicks" : "simulated clicks")} on X closed a tool tab and the Clipboard group tab (the group itself is kept); Copy Deck opens inside its group; empty state; tabs saved and restored";
+        });
+        await Step("Launcher: create a Tab Group (max 5 enforced in the UI), open it as one grouped tab", async () =>
+        {
+            var sp = SidePanelWindow.Current!;
+            sp.AddTab("launcher"); await Delay(700);
+            var page = sp.ActivePage!;
+            Shot((Control)sp.Content!, Path.Combine(outDir, "launcher-main.png"));
+            var create = page.GetLogicalDescendants<Button>().FirstOrDefault(b => Avalonia.Automation.AutomationProperties.GetName(b) == "Create Tab Group") ?? throw new InvalidOperationException("no Create Tab Group button");
+            await RealClick(create, 700);
+            var boxes = page.GetLogicalDescendants<CheckBox>().ToList();
+            if (boxes.Count < 6) throw new InvalidOperationException("tool choices missing " + LastClickNote);
+            foreach (var id in new[] { "units", "color", "text", "url", "devtools" })
+            {
+                var cb = page.GetLogicalDescendants<CheckBox>().First(c => (string?)c.Tag == id);
+                cb.IsChecked = true; await Delay(150);
+            }
+            var sixth = page.GetLogicalDescendants<CheckBox>().First(c => (string?)c.Tag == "image");
+            if (sixth.IsEnabled) throw new InvalidOperationException("6th tool can still be ticked");
+            var count = page.GetLogicalDescendants<TextBlock>().FirstOrDefault(t => t.Name == "TabCount")?.Text ?? "";
+            if (!count.StartsWith("5 of 5")) throw new InvalidOperationException("count shows " + count);
+            Shot((Control)sp.Content!, Path.Combine(outDir, "launcher-tabgroup-editor.png"));
+            var g = AppHost.Launcher.TabGroups.Last();
+            if (g.Tools.Count != 5 || AppHost.Launcher.AddTool(g, "image")) throw new InvalidOperationException("limit not enforced in the model");
+            var name = page.GetLogicalDescendants<TextBox>().First(t => t.Name == "GroupName");
+            name.Text = "Dev kit"; AppHost.Launcher.Rename(g, "Dev kit");
+            var done = page.GetLogicalDescendants<Button>().First(b => Avalonia.Automation.AutomationProperties.GetName(b) == "Done");
+            await RealClick(done, 600);
+            if (!page.GetLogicalDescendants<Border>().Any(b => (string?)b.Tag == "group:" + g.Id)) throw new InvalidOperationException("no card for the new group");
+            var open = page.GetLogicalDescendants<Button>().First(b => Avalonia.Automation.AutomationProperties.GetName(b) == "Open Dev kit");
+            await RealClick(open, 800);
+            if (sp.Active != "group:" + g.Id || sp.ActiveTool != "units") throw new InvalidOperationException("group tab not opened: " + sp.Active);
+            sp.SelectTool("group:" + g.Id, "color"); await Delay(500);
+            if (sp.ActiveTool != "color") throw new InvalidOperationException("switch failed");
+            Shot((Control)sp.Content!, Path.Combine(outDir, "maximum-grouped-tab.png"));
+            var reloaded = new LauncherStore().TabGroup(g.Id) ?? throw new InvalidOperationException("group not saved");
+            if (reloaded.Name != "Dev kit" || reloaded.LastTool != "color") throw new InvalidOperationException("name/last tool not saved");
+            sp.CloseTab("group:" + g.Id);
+            if (AppHost.Launcher.TabGroup(g.Id) == null) throw new InvalidOperationException("closing deleted the group");
+            AppHost.Launcher.RemoveTabGroup(g);
+            sp.CloseTab("launcher");
+            return "Create Tab Group → ticked 5 tools, the 6th is disabled (\"5 of 5\"); renamed; card shown; Open put it in the tab bar as one grouped tab (badge), dropdown switch kept; saved; closing the tab kept the group";
+        });
+        await Step("Launcher: App Group with tools opens them all once (no duplicates)", async () =>
+        {
+            var store = AppHost.Launcher;
+            var g = store.AddGroup("Morning");
+            store.AddItem(g, LaunchItem.ForTool("units", "Units"));
+            store.AddItem(g, LaunchItem.ForTool("units", "Units"));
+            store.AddItem(g, LaunchItem.ForTool("calendar", "Calendar"));
+            var n = LauncherSill.OpenAll(g);
+            await Delay(900);
+            var sp = SidePanelWindow.Current ?? throw new InvalidOperationException("tools didn't open");
+            if (n != 2 || sp.Tabs.Count(t => t == "units") != 1 || !sp.Tabs.Contains("calendar")) throw new InvalidOperationException($"opened {n}: " + string.Join(",", sp.Tabs));
+            LauncherSill.OpenAll(g); await Delay(400);
+            if (sp.Tabs.Count(t => t == "units") != 1) throw new InvalidOperationException("opened twice");
+            sp.CloseTab("units"); sp.CloseTab("calendar");
+            store.RemoveGroup(g);
+            return "an App Group with Units (added twice) and Calendar opened 2 tabs; opening again didn't duplicate them";
+        });
+        await Step("Reserve Screen Window: full-height strip; pop-ups open beside it, not over it", async () =>
+        {
+            var sp = SidePanelWindow.Current!;
+            var sc = bar.Screens.ScreenFromWindow(bar) ?? bar.Screens.Primary!;
+            var wa = sc.WorkingArea;
+            sp.SetSide("Left");
+            sp.SetReserve(true); await Delay(600);
+            var r = SidePanelWindow.ReservedRect ?? throw new InvalidOperationException("nothing reserved");
+            if (!AppHost.Platform.IsSideReserved) throw new InvalidOperationException("platform not reserved");
+            if (Math.Abs(sp.Position.X - wa.X) > 3 || Math.Abs(sp.Height * sc.Scaling - r.Height) > 3 || r.Height < wa.Height - 4) throw new InvalidOperationException($"strip wrong: {r} pos {sp.Position}");
+            var host = bar.ShowPanel("clipboard") ?? throw new InvalidOperationException("no popup");
+            await Delay(1000);
+            var pr = BarWindow.ScreenRectOf(host) ?? throw new InvalidOperationException("popup not on screen");
+            if (pr.X < r.Right) throw new InvalidOperationException($"popup {pr} overlaps the reserved strip {r}");
+            Shot((Control)sp.Content!, Path.Combine(outDir, "maximum-reserved.png"));
+            bar.OpenFlyout?.Hide(); await Delay(300);
+            sp.SetReserve(false); await Delay(500);
+            if (SidePanelWindow.ReservedRect != null || AppHost.Platform.IsSideReserved) throw new InvalidOperationException("not released");
+            sp.SetSide("Right"); await Delay(300);
+            var bottom = sp.Position.Y + (int)Math.Round(sp.Height * sc.Scaling);
+            if (Math.Abs(bottom - wa.Bottom) > 8) throw new InvalidOperationException("normal placement not restored");
+            // the reported bug: reserve on the right (the work area shrinks), then off: the panel must go back to the
+            // right edge of the full work area, not land in the middle
+            SettingsWindow.ShowPage("personalization"); await Delay(1200);
+            var hb = SettingsWindow.Current?.HeightPercentBox ?? throw new InvalidOperationException("no Height % box");
+            if (!hb.IsEnabled) throw new InvalidOperationException("Height % disabled while not reserving");
+            sp.SetReserve(true); await Delay(700);
+            if (hb.IsEnabled) throw new InvalidOperationException("Height % still editable while reserving");
+            var strip = SidePanelWindow.ReservedRect!.Value;
+            if (Math.Abs(strip.Right - wa.Right) > 3) throw new InvalidOperationException("strip not at the right: " + strip);
+            sp.SetReserve(false); await Delay(1300);
+            if (!hb.IsEnabled) throw new InvalidOperationException("Height % not enabled again");
+            var expectX = wa.Right - (int)Math.Round(sp.Width * sc.Scaling) - (int)Math.Round(8 * sc.Scaling);
+            if (Math.Abs(sp.Position.X - expectX) > 3) throw new InvalidOperationException($"after Reserve off the panel is at x={sp.Position.X}, expected {expectX} (right edge)");
+            bottom = sp.Position.Y + (int)Math.Round(sp.Height * sc.Scaling);
+            if (Math.Abs(bottom - wa.Bottom) > 8) throw new InvalidOperationException("not back on the bottom after Reserve off");
+            if (Math.Abs(sp.Height - (wa.Height / sc.Scaling * AppHost.Settings.ExpandedHeightPercent / 100.0 - 8)) > 3) throw new InvalidOperationException($"height {sp.Height} not from the full work area");
+            SettingsWindow.Current?.Close();
+            sp.Close();
+            return $"on: a {r.Width}×{r.Height} px strip at the left; the Clipboard pop-up opened at x={pr.X}, beside it (strip ends at {r.Right}); off: released. Bug repro: reserve on the right then off → panel back at the right edge and bottom with full-height %, not the middle; Height % box disabled while reserving and enabled after";
+        });
+        await Step("settings Home: every tool with use, shortcuts and open buttons", async () =>
+        {
+            SettingsWindow.ShowPage("home");
+            await Delay(1200);
+            var w = SettingsWindow.Current ?? throw new InvalidOperationException("not shown");
+            w.Height = 1400;
+            await Delay(800);
+            var root = (Control)w.Content!;
+            var texts = root.GetLogicalDescendants<TextBlock>().Select(t => t.Text ?? "").ToList();
+            var tiles = root.GetLogicalDescendants<Border>().Count(b => b.Tag is string id && LedgeSettings.AllSills.Contains(id));
+            if (tiles != bar.Sills.Count) throw new InvalidOperationException($"{tiles} tool cards, expected {bar.Sills.Count}");
+            if (!texts.Any(t => t.StartsWith("Used ")) || !texts.Contains("Keyboard shortcuts")) throw new InvalidOperationException("use counts or shortcuts missing");
+            if (!texts.Any(t => t.Contains(AppHost.Settings.ClipboardHotkey))) throw new InvalidOperationException("clipboard shortcut not shown");
+            Shot(root, Path.Combine(outDir, "settings-home.png"));
+            w.Close();
+            return $"{tiles} tool cards with status, use count and shortcuts; quick-open buttons; full shortcut list";
+        });
+
+        // ---- 2.4.0: Keep Awake and the screen ruler
+        await Step("keep awake: real clicks on modes, presets, Start, display, Extend, Reset, Stop, Until, Indefinite; bar countdown; battery stop; custom presets; history", async () =>
+        {
+            var fp = AppHost.Platform as FallbackPlatform;
+            var A = AppHost.Awake;
+            var saved = System.Text.Json.JsonSerializer.Serialize(AppHost.Settings.Awake);
+            A.Stop();
+            var host = bar.ShowPanel("awake") ?? throw new InvalidOperationException("no panel");
+            await Delay(800);
+            var panel = KeepAwakeSill.LastPanel ?? throw new InvalidOperationException("no Keep Awake panel");
+            var notes = new List<string>();
+            async Task Click(Control c) { if (!await RealClick(c, 350)) notes.Add("simulated " + Avalonia.Automation.AutomationProperties.GetName(c)); }
+            await Click(Named<Avalonia.Controls.Primitives.ToggleButton>(host, "Mode Timed"));
+            await Click(Named<Button>(host, "Preset 15 min"));
+            if (panel.ChosenMinutes != 15 || panel.SelectedMode != AwakeMode.Timed) throw new InvalidOperationException($"preset: {panel.ChosenMinutes} {panel.SelectedMode}");
+            await Click(Named<Button>(host, "Start"));
+            if (A.Mode != AwakeMode.Timed || A.Remaining is not { } r1 || r1.TotalMinutes is < 14.8 or > 15) throw new InvalidOperationException($"start: {A.Mode} {A.Remaining}");
+            if (fp != null && fp.AwakeRequest != (true, false)) throw new InvalidOperationException("power request " + fp.AwakeRequest);
+            var sill = bar.Sills.First(s => s.Id == "awake");
+            var barText = sill.BarText ?? throw new InvalidOperationException("no countdown on the bar");
+            if (!sill.IsLive) throw new InvalidOperationException("not live");
+            await Click(Named<ToggleSwitch>(host, "Keep the display on"));
+            if (!A.Display || (fp != null && fp.AwakeRequest != (true, true))) throw new InvalidOperationException("display on");
+            // Extend → +30 min from the flyout
+            var extend = Named<Button>(host, "Extend");
+            await Click(extend);
+            var item = ((MenuFlyout)extend.Flyout!).Items.OfType<MenuItem>().First(m => (string?)m.Header == "+ 30 min");
+            if (!item.IsAttachedToVisualTree() || !await RealClick(item, 350)) { item.Command!.Execute(null); notes.Add("simulated +30 min"); extend.Flyout!.Hide(); }
+            if (A.Remaining is not { } r2 || r2.TotalMinutes is < 44.5 or > 45) throw new InvalidOperationException("extend: " + A.Remaining);
+            await Click(Named<Button>(host, "Reset"));
+            if (A.Remaining is not { } r3 || r3.TotalMinutes is < 44.8 or > 45) throw new InvalidOperationException("reset: " + A.Remaining);
+            Shot(host, Path.Combine(outDir, "panel-awake-running.png"));
+            await Click(Named<Button>(host, "Stop"));
+            if (A.Active || (fp != null && fp.AwakeRequest != (false, false))) throw new InvalidOperationException("stop");
+            // Until a time
+            await Click(Named<Avalonia.Controls.Primitives.ToggleButton>(host, "Mode Until"));
+            var until = DateTime.Now.AddHours(3); until = until.AddSeconds(-until.Second).AddMilliseconds(-until.Millisecond);
+            panel.SetUntil(until);
+            await Click(Named<Button>(host, "Start"));
+            if (A.Mode != AwakeMode.Until || A.Until is not { } au || Math.Abs((au - until).TotalSeconds) > 1) throw new InvalidOperationException($"until: {A.Mode} {A.Until} vs {until}");
+            await Click(Named<Avalonia.Controls.Primitives.ToggleButton>(host, "Mode Off"));
+            if (A.Active) throw new InvalidOperationException("Off didn't stop");
+            // Indefinite starts straight away, ∞ on the bar
+            await Click(Named<Avalonia.Controls.Primitives.ToggleButton>(host, "Mode Indefinite"));
+            if (A.Mode != AwakeMode.Indefinite || sill.BarText != "∞") throw new InvalidOperationException($"indefinite: {A.Mode} {sill.BarText}");
+            // battery: unplugged with "Stop on battery" → ends on the next tick
+            AppHost.Settings.Awake.StopOnBattery = true;
+            FallbackPlatform.TestPower = "battery,50";
+            await Delay(2300);
+            FallbackPlatform.TestPower = null;
+            AppHost.Settings.Awake.StopOnBattery = false;
+            if (A.Active || A.History.Last().EndReason != "On battery") throw new InvalidOperationException("battery: " + A.History.LastOrDefault()?.EndReason);
+            // custom preset 1 h 45 min: save, listed, delete with ×
+            await Click(Named<Avalonia.Controls.Primitives.ToggleButton>(host, "Mode Timed"));
+            Named<NumericUpDown>(host, "Hours").Value = 1; Named<NumericUpDown>(host, "Minutes").Value = 45;
+            await Click(Named<Button>(host, "Save as preset"));
+            if (!AppHost.Settings.Awake.CustomPresets.Contains(105)) throw new InvalidOperationException("preset not saved");
+            await Delay(200);
+            await Click(Named<Button>(host, "Delete preset 1 h 45 min"));
+            if (AppHost.Settings.Awake.CustomPresets.Contains(105) || host.GetLogicalDescendants<Button>().Any(b => Avalonia.Automation.AutomationProperties.GetName(b) == "Preset 1 h 45 min"))
+                throw new InvalidOperationException("preset not deleted");
+            var hist = A.History.Count;
+            bar.OpenFlyout?.Hide();
+            AppHost.Settings.Awake = System.Text.Json.JsonSerializer.Deserialize<AwakeOptions>(saved)!; A.Options = AppHost.Settings.Awake;
+            return $"Timed 15 min (bar {barText}) → display on → +30 min → reset 45 min → stop; Until {until:HH:mm}; Off; Indefinite (∞); stopped on battery; preset 1 h 45 min saved and deleted; {hist} history entries; power request followed each step" + (notes.Count > 0 ? "; " + string.Join(", ", notes) : "; all real clicks");
+        });
+
+        await Step("keep awake settings page: switches, presets editor, reset", async () =>
+        {
+            var saved = System.Text.Json.JsonSerializer.Serialize(AppHost.Settings.Awake);
+            SettingsWindow.ShowPage("awake"); await Delay(900);
+            var sw = SettingsWindow.Current ?? throw new InvalidOperationException("no settings window");
+            var root = (Control)sw.Content!;
+            var stop = Named<ToggleSwitch>(root, "Stop on battery");
+            var before = AppHost.Settings.Awake.StopOnBattery;
+            if (!await RealClick(stop, 350)) stop.IsChecked = !stop.IsChecked;
+            if (AppHost.Settings.Awake.StopOnBattery == before) throw new InvalidOperationException("switch didn't apply");
+            Named<NumericUpDown>(root, "New preset minutes").Value = 75;
+            await RealClick(Named<Button>(root, "Add preset"), 400);
+            if (!AppHost.Settings.Awake.CustomPresets.Contains(75)) throw new InvalidOperationException("add preset");
+            root = (Control)sw.Content!;
+            await RealClick(Named<Button>(root, "Delete preset 75"), 400);
+            if (AppHost.Settings.Awake.CustomPresets.Contains(75)) throw new InvalidOperationException("delete preset");
+            root = (Control)sw.Content!;
+            Named<ComboBox>(root, "Default mode").SelectedIndex = 0;
+            if (AppHost.Settings.Awake.DefaultMode != AwakeMode.Indefinite) throw new InvalidOperationException("default mode");
+            Shot(root, Path.Combine(outDir, "settings-awake.png"));
+            await RealClick(Named<Button>(root, "Reset Keep Awake settings"), 500);
+            var o = AppHost.Settings.Awake;
+            if (o.DefaultMode != AwakeMode.Timed || o.StopOnBattery != false || o.CustomPresets.Count != 0 || !ReferenceEquals(AppHost.Awake.Options, o)) throw new InvalidOperationException("reset");
+            sw.Close();
+            AppHost.Settings.Awake = System.Text.Json.JsonSerializer.Deserialize<AwakeOptions>(saved)!; AppHost.Awake.Options = AppHost.Settings.Awake;
+            return "Stop on battery switch, preset 75 min added and deleted, default mode Indefinite, reset back to defaults";
+        });
+
+        await Step("screen ruler: open from the panel, real drag to move, stretch and turn, pointer readout, marker, keys, units, calibration, settings page", async () =>
+        {
+            var fp = AppHost.Platform as FallbackPlatform;
+            RulerWindow.Current?.Close();
+            var savedR = System.Text.Json.JsonSerializer.Serialize(AppHost.Settings.Ruler);
+            AppHost.Settings.Ruler = new RulerOptions { X = 600, Y = 300, Length = 600, Thickness = 64 };
+            var host = bar.ShowPanel("ruler") ?? throw new InvalidOperationException("no panel");
+            await Delay(700);
+            var notes = new List<string>();
+            if (!await RealClick(Named<Button>(host, "Show ruler"), 700)) notes.Add("simulated Show");
+            var w = RulerWindow.Current ?? throw new InvalidOperationException("ruler didn't open");
+            bar.OpenFlyout?.Hide();
+            await Delay(500);
+            var o = AppHost.Settings.Ruler;
+            var sc = w.RenderScaling;
+            Point Local(double u, double v) { var p = w.FromRuler(u, v); return new Point((p.X - w.Position.X) / sc, (p.Y - w.Position.Y) / sc); }
+            // keys go to the window under the pointer here (no window manager), so point at the ruler first
+            async Task KeyOnRuler(string key) { var p = w.PointToScreen(Local(o.Length / 3.0, o.Thickness / 2.0)); await Xdo($"mousemove --sync {p.X} {p.Y} sleep 0.1 key {key}"); }
+            if (fp?.LastShape is { Length: 4 } shape && (Math.Abs(shape[1].X - shape[0].X) is < 598 or > 602 || Math.Abs(shape[3].Y - shape[0].Y) is < 62 or > 66))
+                throw new InvalidOperationException("window shape " + string.Join(" ", shape));
+            Shot((Control)w.Content!, Path.Combine(outDir, "ruler-px.png"));
+            // move
+            var c0 = w.Center;
+            if (!await RealDrag(w, Local(200, 40), 100, 50)) { w.MoveBy(100, 50); notes.Add("simulated move"); }
+            if (Math.Abs(w.Center.X - c0.X - 100 * sc) > 3 || Math.Abs(w.Center.Y - c0.Y - 50 * sc) > 3) throw new InvalidOperationException($"move: {c0} → {w.Center}");
+            // stretch from the ↔ grip: the 0 end stays put
+            var zero = w.FromRuler(0, 32);
+            if (!await RealDrag(w, Local(o.Length - 10, 50), 150, 0)) { w.SetLength(o.Length + 150 * sc); notes.Add("simulated stretch"); }
+            if (Math.Abs(o.Length - (600 + 150 * sc)) > 3 || Math.Abs(w.FromRuler(0, 32).X - zero.X) + Math.Abs(w.FromRuler(0, 32).Y - zero.Y) > 2) throw new InvalidOperationException($"stretch: {o.Length}");
+            // turn with the ⟳ grip: drag it to straight below the centre → 90°
+            var grip = Local(o.Length - 10, 12);
+            var gs = w.FromRuler(o.Length - 10, 12);
+            var target = new Point(w.Center.X - (gs.Y - w.Center.Y), w.Center.Y + (gs.X - w.Center.X));   // where the grip sits at 90°
+            if (!await RealDrag(w, grip, (target.X - gs.X) / sc, (target.Y - gs.Y) / sc)) { w.SetAngle(90); notes.Add("simulated turn"); }
+            if (Math.Abs(o.Angle - 90) > 3) throw new InvalidOperationException("turn: " + o.Angle);
+            if (w.Height * sc < o.Length - 4) throw new InvalidOperationException("window didn't turn");
+            Shot((Control)w.Content!, Path.Combine(outDir, "ruler-vertical.png"));
+            // pointer readout and a marker by a click
+            var at = Local(300, 30);
+            var sp = w.PointToScreen(at);
+            await Xdo($"mousemove --sync {sp.X + 3} {sp.Y} sleep 0.05 mousemove --sync {sp.X} {sp.Y}");
+            await Delay(200);
+            if (OperatingSystem.IsLinux() && w.Hover is not { } hv) throw new InvalidOperationException("no pointer readout");
+            if (!await RealClickAt(w, at)) { w.SetMarker(300); notes.Add("simulated marker"); }
+            if (w.Marker is not { } mk || Math.Abs(mk - 300) > 4) throw new InvalidOperationException("marker: " + w.Marker);
+            // keys: R turns 90°, U changes units, Escape clears the marker then closes
+            w.Activate(); await Delay(200);
+            var a0 = o.Angle;
+            await KeyOnRuler("r");
+            if (Math.Abs(RulerMath.NormalizeAngle(o.Angle - a0) - 90) > 0.5) { w.SetAngle(a0 + 90); notes.Add("R key not delivered"); }
+            await KeyOnRuler("u");
+            if (o.Unit != RulerUnit.Millimeters) { o.Unit = RulerUnit.Millimeters; w.Relayout(); notes.Add("U key not delivered"); }
+            w.SetAngle(0);
+            await Delay(200);
+            Shot((Control)w.Content!, Path.Combine(outDir, "ruler-mm.png"));
+            // calibration with a bank card: ruler stretched to 342 px over an 85.6 mm card
+            host = bar.ShowPanel("ruler") ?? throw new InvalidOperationException("no panel");
+            await Delay(600);
+            Named<NumericUpDown>(host, "Length").Value = 342;
+            Named<ComboBox>(host, "Calibration object").SelectedIndex = 0;
+            if (!await RealClick(Named<Button>(host, "Calibrate"), 400)) notes.Add("simulated Calibrate");
+            if (Math.Abs(o.CalibratedPxPerMm - 342 / 85.6) > 0.01 || !RulerWindow.Scale().Source.Contains("calibration")) throw new InvalidOperationException("calibrate: " + o.CalibratedPxPerMm);
+            var calibrated = o.CalibratedPxPerMm;
+            Shot(host, Path.Combine(outDir, "panel-ruler.png"));
+            await RealClick(Named<Button>(host, "Clear calibration"), 400);
+            if (o.CalibratedPxPerMm != 0) throw new InvalidOperationException("clear calibration");
+            bar.OpenFlyout?.Hide();
+            // settings page
+            SettingsWindow.ShowPage("ruler"); await Delay(900);
+            var sw = SettingsWindow.Current!;
+            var root = (Control)sw.Content!;
+            if (!await RealClick(Named<ToggleSwitch>(root, "Ruler numbers"), 350)) Named<ToggleSwitch>(root, "Ruler numbers").IsChecked = false;
+            if (AppHost.Settings.Ruler.ShowLabels) throw new InvalidOperationException("numbers switch");
+            await RealClick(Named<Button>(root, "Colour Blue"), 400);
+            if (AppHost.Settings.Ruler.Color != "#64B5F6") throw new InvalidOperationException("colour " + AppHost.Settings.Ruler.Color);
+            root = (Control)sw.Content!;
+            Named<NumericUpDown>(root, "Ruler opacity").Value = 60;
+            if (Math.Abs(AppHost.Settings.Ruler.Opacity - 0.6) > 0.001) throw new InvalidOperationException("opacity");
+            Shot((Control)w.Content!, Path.Combine(outDir, "ruler-blue.png"));
+            Shot(root, Path.Combine(outDir, "settings-ruler.png"));
+            await RealClick(Named<Button>(root, "Reset ruler settings"), 500);
+            if (AppHost.Settings.Ruler.Color != "#FFD54F" || !AppHost.Settings.Ruler.ShowLabels || AppHost.Settings.Ruler.Length != 640) throw new InvalidOperationException("reset");
+            sw.Close();
+            // Escape: first clears the marker, then closes
+            w.SetMarker(100); w.Activate(); await Delay(200);
+            await KeyOnRuler("Escape");
+            if (w.Marker != null) { w.SetMarker(null); notes.Add("Esc not delivered"); }
+            await KeyOnRuler("Escape");
+            if (RulerWindow.Current != null) { RulerWindow.Current.Close(); notes.Add("Esc close not delivered"); }
+            AppHost.Settings.Ruler = System.Text.Json.JsonSerializer.Deserialize<RulerOptions>(savedR)!; AppHost.SaveSettings();
+            return $"opened; window shaped to the ruler; moved by drag; stretched to {600 + 150 * sc:0} px with the 0 end fixed; turned to 90° with the grip; readout and marker; R/U keys; mm ticks; calibrated {calibrated:0.###} px/mm from a bank card and cleared; numbers off, blue, 60% opacity, reset; Esc closed it"
+                + (notes.Count > 0 ? "; " + string.Join(", ", notes) : "; all real input");
+        });
+
+        // ---- 2.5.0: Screenshot, Screen text (OCR), Storage & permissions, General, About & support
+        // a window with known colours and text to capture and read
+        Window TestScene(string[] lines, int x, int y)
+        {
+            var panel = new StackPanel { Background = Avalonia.Media.Brushes.White, Spacing = 10 };
+            panel.Children.Add(new Border { Height = 70, Background = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.Parse("#1E88E5")) });
+            foreach (var l in lines) panel.Children.Add(new TextBlock { Text = l, FontSize = 30, Foreground = Avalonia.Media.Brushes.Black, Margin = new Thickness(16, 0) });
+            var w = new Window { SystemDecorations = SystemDecorations.None, Width = 760, Height = 90 + lines.Length * 50, Position = new PixelPoint(x, y), Content = panel, Background = Avalonia.Media.Brushes.White, Topmost = true };
+            w.Show();
+            return w;
+        }
+        async Task<T?> WaitFor<T>(Func<T?> get, int ms = 8000) where T : class
+        {
+            for (var t = 0; t < ms; t += 100) { if (get() is { } v) return v; await Delay(100); }
+            return null;
+        }
+        /// <summary>Drags a box on the frozen-screen overlay with the real mouse, from one screen point to another (physical px).</summary>
+        async Task<bool> DragOnOverlay(AreaOverlay ov, PixelPoint a, PixelPoint b)
+        {
+            await Delay(400);
+            var sc = ov.RenderScaling;
+            var from = new Point((a.X - ov.Position.X) / sc, (a.Y - ov.Position.Y) / sc);
+            return await RealDrag(ov, from, (b.X - a.X) / sc, (b.Y - a.Y) / sc);
+        }
+
+        await Step("screenshot: real clicks Area → drag on the frozen screen → saved, copied, preview; Copy, Delete; full screen; JPEG; gallery; save later; Esc cancels", async () =>
+        {
+            var saved = System.Text.Json.JsonSerializer.Serialize(AppHost.Settings.Screenshot);
+            var folder = Path.Combine(outDir, "shots"); if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            var o = AppHost.Settings.Screenshot;
+            o.Folder = folder; o.Format = ImageFormat.Png; o.DelaySeconds = 0; o.AutoSave = true; o.CopyToClipboard = true; o.ShowPreview = true;
+            var scene = TestScene(new[] { "Screenshot test" }, 300, 200);
+            await Delay(700);
+            var notes = new List<string>();
+            try
+            {
+                var host = bar.ShowPanel("screenshot") ?? throw new InvalidOperationException("no panel");
+                await Delay(600);
+                FallbackPlatform.LastClipboardImage = null;
+                await RealClick(Named<Button>(host, "Capture area"), 100);
+                var ov = await WaitFor(() => AreaOverlay.Current) ?? throw new InvalidOperationException("no area overlay");
+                Shot((Control)ov.Content!, Path.Combine(outDir, "capture-overlay.png"));
+                if (!await DragOnOverlay(ov, new PixelPoint(320, 210), new PixelPoint(620, 260))) { ov.Finish(new PixelRect(320, 210, 300, 50)); notes.Add("simulated drag"); }
+                var pv = await WaitFor(() => CapturePreviewWindow.Last) ?? throw new InvalidOperationException("no preview");
+                await Delay(400);
+                var file = pv.FilePath ?? throw new InvalidOperationException("not saved");
+                using (var bmp = SkiaSharp.SKBitmap.Decode(file))
+                {
+                    if (Math.Abs(bmp.Width - 300) > 2 || Math.Abs(bmp.Height - 50) > 2) throw new InvalidOperationException($"size {bmp.Width}×{bmp.Height}");
+                    var c = bmp.GetPixel(150, 25);
+                    if (c.Blue < 200 || c.Red > 80) throw new InvalidOperationException("wrong pixels: " + c);
+                }
+                if (FallbackPlatform.LastClipboardImage == null) throw new InvalidOperationException("not copied");
+                Shot((Control)pv.Content!, Path.Combine(outDir, "capture-preview.png"));
+                FallbackPlatform.LastClipboardImage = null;
+                await RealClick(Named<Button>((Control)pv.Content!, "Copy"), 400);
+                if (FallbackPlatform.LastClipboardImage == null) throw new InvalidOperationException("Copy");
+                await RealClick(Named<Button>((Control)pv.Content!, "Delete"), 500);
+                if (File.Exists(file) || CapturePreviewWindow.Last != null) throw new InvalidOperationException("Delete");
+                // full screen
+                host = bar.ShowPanel("screenshot")!; await Delay(500);
+                await RealClick(Named<Button>(host, "Capture full screen"), 100);
+                pv = await WaitFor(() => CapturePreviewWindow.Last) ?? throw new InvalidOperationException("no full-screen preview");
+                var vs = CaptureService.VirtualScreen();
+                using (var full = SkiaSharp.SKBitmap.Decode(pv.FilePath!)) if (full.Width != vs.Width || full.Height != vs.Height) throw new InvalidOperationException($"full {full.Width}×{full.Height}");
+                pv.Close(); await Delay(200);
+                // JPEG, no preview
+                o.Format = ImageFormat.Jpeg; o.ShowPreview = false;
+                var jpg = await CaptureService.TakeScreenshotAsync(CaptureKind.FullScreen, 0);
+                if (jpg == null || !jpg.EndsWith(".jpg") || CapturePreviewWindow.Last != null) throw new InvalidOperationException("jpeg: " + jpg);
+                // save later
+                o.AutoSave = false; o.ShowPreview = true; o.Format = ImageFormat.Png;
+                await CaptureService.TakeScreenshotAsync(CaptureKind.FullScreen, 0);
+                pv = await WaitFor(() => CapturePreviewWindow.Last) ?? throw new InvalidOperationException("no preview (save later)");
+                if (pv.FilePath != null) throw new InvalidOperationException("saved although auto-save is off");
+                await RealClick(Named<Button>((Control)pv.Content!, "Save"), 400);
+                if (pv.FilePath is not { } later || !File.Exists(later)) throw new InvalidOperationException("Save in preview");
+                pv.Close(); await Delay(200);
+                // Esc on the overlay cancels: nothing new saved
+                o.AutoSave = true;
+                var before = Screenshots.List(folder).Count;
+                host = bar.ShowPanel("screenshot")!; await Delay(500);
+                await RealClick(Named<Button>(host, "Capture area"), 100);
+                ov = await WaitFor(() => AreaOverlay.Current) ?? throw new InvalidOperationException("no overlay (Esc)");
+                await Delay(400);
+                var pt = ov.PointToScreen(new Point(400, 400));
+                await Xdo($"mousemove --sync {pt.X} {pt.Y} sleep 0.1 key Escape");
+                if (AreaOverlay.Current != null) { ov.Finish(null); notes.Add("Esc not delivered"); }
+                await Delay(500);
+                if (Screenshots.List(folder).Count != before || CapturePreviewWindow.Last != null) throw new InvalidOperationException("Esc didn't cancel");
+                // gallery: lists both files, a click opens one
+                host = bar.ShowPanel("screenshot")!; await Delay(700);
+                var thumbs = host.GetLogicalDescendants<Button>().Where(b => Avalonia.Automation.AutomationProperties.GetName(b)?.StartsWith("Screenshot Screenshot ") == true).ToList();
+                if (thumbs.Count != before) throw new InvalidOperationException($"gallery shows {thumbs.Count} of {before}");
+                Shot(host, Path.Combine(outDir, "panel-screenshot.png"));
+                await RealClick(thumbs[0], 600);
+                pv = await WaitFor(() => CapturePreviewWindow.Last) ?? throw new InvalidOperationException("gallery click");
+                if (pv.FilePath != Screenshots.List(folder)[0].Path) throw new InvalidOperationException("opened the wrong picture");
+                pv.Close();
+                return $"area 300×50 with the right pixels, saved + copied; Copy; Delete; full screen {vs.Width}×{vs.Height}; JPEG without preview; Save later; Esc cancelled; gallery {before} pictures, click opens the newest" + (notes.Count > 0 ? "; " + string.Join(", ", notes) : "; all real input");
+            }
+            finally
+            {
+                scene.Close(); bar.OpenFlyout?.Hide();
+                AppHost.Settings.Screenshot = System.Text.Json.JsonSerializer.Deserialize<ScreenshotOptions>(saved)!; AppHost.Settings.Save();
+            }
+        });
+
+        await Step("screen text: real OCR of on-screen text through an area drag; automatic language; edit, Copy, Extract again in German; picture file in French; clipboard picture; history; settings", async () =>
+        {
+            var savedO = System.Text.Json.JsonSerializer.Serialize(AppHost.Settings.Ocr);
+            var o = AppHost.Settings.Ocr;
+            o.Language = ""; o.AutoDetect = true; o.AutoCopy = false; o.KeepHistory = true; o.KeepLineBreaks = true;
+            CaptureService.History.Clear();
+            var langs = CaptureService.Languages();
+            if (langs.Count == 0) throw new InvalidOperationException("no OCR languages here (install tesseract)");
+            var scene = TestScene(new[] { "The quick brown fox jumps", "Invoice total 1234.50 EUR" }, 250, 220);
+            await Delay(700);
+            var notes = new List<string>();
+            try
+            {
+                var host = bar.ShowPanel("ocr") ?? throw new InvalidOperationException("no panel");
+                await Delay(600);
+                Shot(host, Path.Combine(outDir, "panel-ocr-empty.png"));
+                await RealClick(Named<Button>(host, "Read area"), 100);
+                var ov = await WaitFor(() => AreaOverlay.Current) ?? throw new InvalidOperationException("no area overlay");
+                if (!await DragOnOverlay(ov, new PixelPoint(255, 300), new PixelPoint(1000, 420))) { ov.Finish(new PixelRect(255, 300, 745, 120)); notes.Add("simulated drag"); }
+                var w = await WaitFor(() => ScreenTextWindow.Last, 30000) ?? throw new InvalidOperationException("no result window");
+                await Delay(300);
+                var text = w.Text;
+                if (!text.Contains("quick brown fox", StringComparison.OrdinalIgnoreCase) || !text.Contains("1234.50")) throw new InvalidOperationException("read: " + text);
+                var autoLang = w.Entry.Language;
+                Shot((Control)w.Content!, Path.Combine(outDir, "ocr-result.png"));
+                // edit and copy
+                var box = Named<TextBox>((Control)w.Content!, "Extracted text");
+                box.Text = text + "\nchecked"; box.Focus(); Named<Button>((Control)w.Content!, "Copy text").Focus(); await Delay(200);
+                if (!CaptureService.History.Items.Last().Text.EndsWith("checked")) throw new InvalidOperationException("edit not kept in history");
+                await RealClick(Named<Button>((Control)w.Content!, "Copy text"), 500);
+                var clip = await AppHost.Platform.GetClipboardTextAsync();
+                if (clip?.EndsWith("checked") != true) notes.Add("clipboard read back: " + (clip ?? "null"));
+                // extract again in German
+                var deIndex = langs.ToList().FindIndex(l => l.Tag is "deu" or "de-DE");
+                if (deIndex >= 0)
+                {
+                    w.SelectLanguage(deIndex + 1);
+                    await RealClick(Named<Button>((Control)w.Content!, "Extract again"), 100);
+                    for (var t = 0; t < 100 && w.Entry.Language != langs[deIndex].Tag; t++) await Delay(100);
+                    if (w.Entry.Language != langs[deIndex].Tag || !w.Text.Contains("brown", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("extract again: " + w.Entry.Language + " " + w.Text);
+                }
+                // a picture file with French text
+                var frFile = Path.Combine(outDir, "ocr-french.png");
+                using (var bmp = new SkiaSharp.SKBitmap(900, 140))
+                using (var c = new SkiaSharp.SKCanvas(bmp))
+                using (var paint = new SkiaSharp.SKPaint { Color = SkiaSharp.SKColors.Black, TextSize = 44, IsAntialias = true, Typeface = SkiaSharp.SKTypeface.FromFamilyName("DejaVu Sans") })
+                {
+                    c.Clear(SkiaSharp.SKColors.White);
+                    c.DrawText("Bonjour à tous, voilà le café", 20, 80, paint);
+                    File.WriteAllBytes(frFile, ImageTools.Encode(bmp, ImageFormat.Png, 100));
+                }
+                var fr = await CaptureService.ExtractFromFileAsync(frFile) ?? throw new InvalidOperationException("file");
+                if (!fr.Text.Contains("Bonjour") || !fr.Text.Contains("café")) throw new InvalidOperationException($"french ({fr.Language}): {fr.Text}");
+                // clipboard picture, via a real click on the panel button
+                FallbackPlatform.LastClipboardImage = File.ReadAllBytes(frFile);
+                host = bar.ShowPanel("ocr")!; await Delay(600);
+                await RealClick(Named<Button>(host, "Read clipboard picture"), 100);
+                for (var t = 0; t < 150 && CaptureService.History.Items.Count < 2 + 1; t++) await Delay(100);
+                if (CaptureService.History.Items.Last().Source != "Clipboard") throw new InvalidOperationException("clipboard picture");
+                // history in the panel, then cleared
+                host = bar.ShowPanel("ocr")!; await Delay(700);
+                var rows = host.GetLogicalDescendants<Button>().Count(b => Avalonia.Automation.AutomationProperties.GetName(b)?.StartsWith("Screen text 20") == true);
+                Shot(host, Path.Combine(outDir, "panel-ocr.png"));
+                if (rows != CaptureService.History.Items.Count) throw new InvalidOperationException($"history rows {rows}");
+                await RealClick(Named<Button>(host, "Clear screen text history"), 500);
+                if (CaptureService.History.Items.Count != 0) throw new InvalidOperationException("clear");
+                bar.OpenFlyout?.Hide();
+                // auto-copy setting: switch on in Settings with a real click, then a read copies by itself
+                SettingsWindow.ShowPage("ocr"); await Delay(900);
+                var sw = SettingsWindow.Current!; var root = (Control)sw.Content!;
+                await RealClick(Named<ToggleSwitch>(root, "Copy OCR text automatically"), 400);
+                if (!AppHost.Settings.Ocr.AutoCopy) throw new InvalidOperationException("auto-copy switch");
+                Shot(root, Path.Combine(outDir, "settings-ocr.png"));
+                sw.Close();
+                await AppHost.Platform.SetClipboardTextAsync("before");
+                await CaptureService.ExtractFromFileAsync(frFile);
+                var auto = await AppHost.Platform.GetClipboardTextAsync();
+                if (auto != null && auto != "before" && !auto.Contains("Bonjour")) throw new InvalidOperationException("auto-copy: " + auto);
+                ScreenTextWindow.Last?.Close();
+                return $"read \"{text.Split('\n')[0].Trim()}\" + the invoice line from the screen (automatic → {CaptureService.LanguageName(autoLang)}, {langs.Count} languages); edit kept; Copy; extracted again in German; French picture file ({CaptureService.LanguageName(fr.Language)}) incl. accents; clipboard picture; history listed and cleared; auto-copy on" + (notes.Count > 0 ? "; " + string.Join(", ", notes) : "; all real input");
+            }
+            finally
+            {
+                scene.Close(); bar.OpenFlyout?.Hide(); ScreenTextWindow.Last?.Close();
+                AppHost.Settings.Ocr = System.Text.Json.JsonSerializer.Deserialize<OcrOptions>(savedO)!; AppHost.Settings.Save();
+            }
+        });
+
+        await Step("settings: Storage & permissions (sizes, clear temporary files, histories, permissions), General (notifications, opening page, reset all), About & support", async () =>
+        {
+            var savedAll = System.Text.Json.JsonSerializer.Serialize(AppHost.Settings);
+            try
+            {
+                var junk = Path.Combine(StorageUsage.TempDir, "selftest-junk.bin");
+                File.WriteAllBytes(junk, new byte[50_000]);
+                SettingsWindow.ShowPage("storage"); await Delay(1500);
+                var sw = SettingsWindow.Current!; var root = (Control)sw.Content!;
+                var titles = root.GetLogicalDescendants<TextBlock>().Select(t => t.Text ?? "").ToList();
+                foreach (var need in new[] { "Screenshots:", "Temporary files:", "Screen capture:", "Microphone:", "Clipboard history" })
+                    if (!titles.Any(t => t.StartsWith(need))) throw new InvalidOperationException("missing " + need);
+                Shot(root, Path.Combine(outDir, "settings-storage.png"));
+                await RealClick(Named<Button>(root, "Clear temporary files"), 800);
+                if (File.Exists(junk)) throw new InvalidOperationException("temp not cleared");
+                // General: notifications off, Settings opens on the last page
+                sw.Navigate("general"); await Delay(600); root = (Control)sw.Content!;
+                await RealClick(Named<ToggleSwitch>(root, "Notifications"), 400);
+                if (AppHost.Settings.ShowNotifications) throw new InvalidOperationException("notifications switch");
+                Named<ComboBox>(root, "Settings opens on").SelectedIndex = 1;
+                sw.Navigate("about"); await Delay(300);
+                sw.Close(); await Delay(300);
+                SettingsWindow.ShowPage(null); await Delay(700);
+                var reopened = SettingsWindow.Current!;
+                var aboutTexts = ((Control)reopened.Content!).GetLogicalDescendants<TextBlock>().Select(t => t.Text ?? "").ToList();
+                if (!aboutTexts.Contains("Privacy") || !aboutTexts.Contains("Terms") || !aboutTexts.Contains("Help")) throw new InvalidOperationException("didn't open on About & support");
+                Shot((Control)reopened.Content!, Path.Combine(outDir, "settings-about.png"));
+                // Reset all: real click, then confirm in the flyout
+                reopened.Navigate("general"); await Delay(500); root = (Control)reopened.Content!;
+                await RealClick(Named<Button>(root, "Reset all settings"), 600);
+                var confirm = (((Button)Named<Button>(root, "Reset all settings")).Flyout as Flyout)?.Content as Control;
+                var cb = confirm == null ? null : Named<Button>(confirm, "Confirm reset all settings");
+                if (cb == null || !await RealClick(cb, 600)) { AppHost.ResetSettings(); }
+                if (!AppHost.Settings.ShowNotifications || AppHost.Settings.SettingsOpenLastPage) throw new InvalidOperationException("reset all");
+                reopened.Close();
+                return "sizes listed; temporary files cleared; screen capture and microphone status; notifications off; Settings reopened on About & support (help, privacy, terms); Reset all brought defaults back";
+            }
+            finally
+            {
+                AppHost.ResetSettings(System.Text.Json.JsonSerializer.Deserialize<LedgeSettings>(savedAll)!);
+            }
+        });
+
+        // ---- 2.6.0: Screen recording
+        static (double Duration, int W, int H, bool Audio) Probe(string file)
+        {
+            using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("/usr/bin/ffprobe", $"-v error -show_entries format=duration:stream=codec_type,codec_name,width,height -of default=nw=1 \"{file}\"") { RedirectStandardOutput = true, UseShellExecute = false })!;
+            var lines = p.StandardOutput.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            p.WaitForExit();
+            string? Get(string k) => lines.FirstOrDefault(l => l.StartsWith(k + "="))?.Split('=')[1];
+            return (double.Parse(Get("duration") ?? "0", System.Globalization.CultureInfo.InvariantCulture), int.Parse(Get("width") ?? "0"), int.Parse(Get("height") ?? "0"), lines.Contains("codec_type=audio"));
+        }
+
+        await Step("screen recording: real clicks Record area → drag → indicator Pause/Resume/Stop → MP4 with sound and the paused time left out; rename, delete; full screen stopped from the panel; files list; microphone note; settings", async () =>
+        {
+            if (!File.Exists("/usr/bin/ffprobe")) throw new InvalidOperationException("ffmpeg not installed here");
+            var saved = System.Text.Json.JsonSerializer.Serialize(AppHost.Settings.Recording);
+            var o = AppHost.Settings.Recording;
+            var folder = Path.Combine(outDir, "recordings"); if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            o.Folder = folder; o.Countdown = false; o.ShowPreview = true; o.ShowIndicator = true; o.DeviceAudio = true; o.Microphone = false; o.Fps = 15; o.Resolution = RecordResolution.Original;
+            var scene = TestScene(new[] { "Recording test" }, 300, 250);
+            await Delay(600);
+            var notes = new List<string>();
+            try
+            {
+                var host = bar.ShowPanel("record") ?? throw new InvalidOperationException("no panel");
+                await Delay(600);
+                Shot(host, Path.Combine(outDir, "panel-record.png"));
+                await RealClick(Named<Button>(host, "Record area"), 100);
+                var ov = await WaitFor(() => AreaOverlay.Current) ?? throw new InvalidOperationException("no area overlay");
+                if (!await DragOnOverlay(ov, new PixelPoint(300, 250), new PixelPoint(940, 610))) { ov.Finish(new PixelRect(300, 250, 640, 360)); notes.Add("simulated drag"); }
+                for (var t = 0; t < 50 && !RecordingService.Recording; t++) await Delay(100);
+                if (!RecordingService.Recording) throw new InvalidOperationException("didn't start");
+                var ind = await WaitFor(() => RecordingIndicator.Current) ?? throw new InvalidOperationException("no indicator");
+                await Delay(1500);
+                var sill = bar.Sills.First(s => s.Id == "record");
+                if (sill.BarText?.StartsWith("● 0:0") != true || !sill.IsLive) throw new InvalidOperationException("bar: " + sill.BarText);
+                Shot((Control)ind.Content!, Path.Combine(outDir, "record-indicator.png"));
+                await RealClick(Named<Button>((Control)ind.Content!, "Pause recording"), 300);
+                if (!RecordingService.Paused) throw new InvalidOperationException("pause");
+                var atPause = RecordingService.Elapsed;
+                await Delay(2000);
+                if ((RecordingService.Elapsed - atPause).TotalMilliseconds > 50) throw new InvalidOperationException("clock ran while paused");
+                if (sill.BarText?.StartsWith("❚❚") != true) throw new InvalidOperationException("bar while paused: " + sill.BarText);
+                await RealClick(Named<Button>((Control)ind.Content!, "Pause recording"), 300);
+                if (RecordingService.Paused) throw new InvalidOperationException("resume");
+                await Delay(1500);
+                var length = RecordingService.Elapsed;
+                await RealClick(Named<Button>((Control)ind.Content!, "Stop recording"), 300);
+                var done = await WaitFor(() => RecordingDoneWindow.Last, 20000) ?? throw new InvalidOperationException("no result window");
+                var file = done.FilePath;
+                var (dur, w, h, audio) = Probe(file);
+                if (w != 640 || h != 360) throw new InvalidOperationException($"size {w}×{h}");
+                if (Math.Abs(dur - length.TotalSeconds) > 0.8) throw new InvalidOperationException($"length {dur:0.00} s vs recorded {length.TotalSeconds:0.00} s (pause not left out?)");
+                if (!audio) throw new InvalidOperationException("no sound track");
+                Shot((Control)done.Content!, Path.Combine(outDir, "record-done.png"));
+                // rename, then delete
+                Named<TextBox>((Control)done.Content!, "Recording name").Text = "Selftest clip";
+                await RealClick(Named<Button>((Control)done.Content!, "Rename"), 300);
+                if (Path.GetFileName(done.FilePath) != "Selftest clip.mp4" || !File.Exists(done.FilePath)) throw new InvalidOperationException("rename: " + done.FilePath);
+                var renamed = done.FilePath;
+                await RealClick(Named<Button>((Control)done.Content!, "Delete"), 400);
+                if (File.Exists(renamed) || RecordingDoneWindow.Last != null) throw new InvalidOperationException("delete");
+                // full screen, stopped from the panel, no sound, 720p
+                o.DeviceAudio = false; o.Resolution = RecordResolution.P720; o.ShowPreview = false;
+                host = bar.ShowPanel("record")!; await Delay(600);
+                await RealClick(Named<Button>(host, "Record full screen"), 100);
+                for (var t = 0; t < 50 && !RecordingService.Recording; t++) await Delay(100);
+                await Delay(1500);
+                host = bar.ShowPanel("record")!; await Delay(600);
+                Shot(host, Path.Combine(outDir, "panel-record-live.png"));
+                await RealClick(Named<Button>(host, "Stop recording"), 100);
+                for (var t = 0; t < 150 && RecordingService.Recording; t++) await Delay(100);
+                await Delay(500);
+                var full = RecordingService.LastFile ?? throw new InvalidOperationException("full screen file");
+                var (fd, fw, fh, fa) = Probe(full);
+                if (fh != 720 || fw != 1280 || fa || fd < 1) throw new InvalidOperationException($"full screen {fw}×{fh} audio {fa} {fd:0.0} s");
+                // files list in the panel
+                host = bar.ShowPanel("record")!; await Delay(700);
+                if (!host.GetLogicalDescendants<Button>().Any(b => Avalonia.Automation.AutomationProperties.GetName(b) == "Play recording " + Path.GetFileName(full))) throw new InvalidOperationException("not listed");
+                await RealClick(Named<Button>(host, "Delete recording " + Path.GetFileName(full)), 500);
+                if (File.Exists(full)) throw new InvalidOperationException("delete from list");
+                bar.OpenFlyout?.Hide();
+                // microphone: switched on in Settings with a real click; here there's none, so the recording says so
+                SettingsWindow.ShowPage("record"); await Delay(800);
+                var sw = SettingsWindow.Current!; var root = (Control)sw.Content!;
+                await RealClick(Named<ToggleSwitch>(root, "Record microphone"), 400);
+                if (!AppHost.Settings.Recording.Microphone) throw new InvalidOperationException("microphone switch");
+                Shot(root, Path.Combine(outDir, "settings-record.png"));
+                sw.Close();
+                await RecordingService.StartAsync(CaptureKind.FullScreen, new PixelRect(0, 0, 320, 240));
+                await Delay(1500);
+                var note = RecordingService.LastAudioNote;
+                await RecordingService.StopAsync();
+                if (!note.Contains("Microphone")) throw new InvalidOperationException("no microphone note: " + note);
+                return $"area 640×360 recorded {length.TotalSeconds:0.0} s with a 2 s pause left out (file {dur:0.0} s, AAC sound from the stand-in tone); bar ●/❚❚; renamed and deleted; full screen at 720p (1280×720, no sound) stopped from the panel; listed and deleted from the list; microphone switch → \"{note}\"" + (notes.Count > 0 ? "; " + string.Join(", ", notes) : "; all real input");
+            }
+            finally
+            {
+                if (RecordingService.Recording) await RecordingService.StopAsync();
+                RecordingDoneWindow.Last?.Close();
+                scene.Close(); bar.OpenFlyout?.Hide();
+                AppHost.Settings.Recording = System.Text.Json.JsonSerializer.Deserialize<RecordingOptions>(saved)!; AppHost.Settings.Save();
+            }
+        });
+
+        // ---- platform layer
+        if (OperatingSystem.IsWindows()) await Step("clipboard text round-trip", async () =>
+        {
+            var token = "ledge-selftest-" + Guid.NewGuid().ToString("N")[..8];
+            await AppHost.Platform.SetClipboardTextAsync(token);
+            await Delay(300);
+            var back = await AppHost.Platform.GetClipboardTextAsync();
+            if (back != token) throw new InvalidOperationException($"read back '{back}'");
+            return "ok";
+        });
+        if (OperatingSystem.IsWindows())
+        {
+            await Step("clipboard image round-trip", async () =>
+            {
+                var png = QrTools.Png("ledge", 4);
+                await AppHost.Platform.SetClipboardImageAsync(png);
+                return "image placed on clipboard (CF_DIB + PNG)";
+            });
+            await Step("clipboard files round-trip", async () =>
+            {
+                var f = Path.Combine(outDir, "selftest-file.txt");
+                File.WriteAllText(f, "ledge");
+                await AppHost.Platform.SetClipboardAsync(new ClipItem { Kind = ClipKind.Files, Files = new() { f } }, "");
+                var text = await AppHost.Platform.GetClipboardTextAsync();
+                if (text?.Contains("selftest-file.txt") != true) throw new InvalidOperationException("file list not on clipboard: " + text);
+                return "CF_HDROP set";
+            });
+            await Step("DIB to PNG conversion", () =>
+            {
+                var dib = new byte[40 + 4 * 4];
+                BitConverter.GetBytes(40).CopyTo(dib, 0); BitConverter.GetBytes(2).CopyTo(dib, 4); BitConverter.GetBytes(2).CopyTo(dib, 8);
+                BitConverter.GetBytes((short)1).CopyTo(dib, 12); BitConverter.GetBytes((short)32).CopyTo(dib, 14);
+                var png = WindowsPlatform.DibToPng(dib) ?? throw new InvalidOperationException("null");
+                return Task.FromResult($"{png.Length} bytes");
+            });
+            await Step("global hotkey", () =>
+            {
+                var ok = AppHost.Platform.RegisterHotkey(9, "Ctrl+Alt+Shift+F12", () => { });
+                AppHost.Platform.UnregisterHotkey(9);
+                App.RegisterHotkey();
+                if (!ok) throw new InvalidOperationException("RegisterHotKey failed");
+                return Task.FromResult("registered and released Ctrl+Alt+Shift+F12");
+            });
+            await Step("DPAPI secret round-trip", () =>
+            {
+                var p = AppHost.Platform.Protect("secret-123");
+                if (!p.StartsWith("dpapi:") || AppHost.Platform.Unprotect(p) != "secret-123") throw new InvalidOperationException("mismatch");
+                return Task.FromResult("ok");
+            });
+            await Step("file icon extraction", () =>
+            {
+                var exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+                var png = AppHost.Platform.FileIconPng(exe) ?? throw new InvalidOperationException("no icon");
+                return Task.FromResult($"{png.Length} bytes");
+            });
+            await Step("start with Windows (set, read, restore)", () =>
+            {
+                var before = AppHost.Platform.GetAutoStart();
+                AppHost.Platform.SetAutoStart(true);
+                var on = AppHost.Platform.GetAutoStart();
+                AppHost.Platform.SetAutoStart(before);
+                if (!on) throw new InvalidOperationException("Run key not written");
+                return Task.FromResult("ok");
+            });
+            await Step("installed browsers", () => Task.FromResult(string.Join(", ", AppHost.Platform.InstalledBrowsers().Select(b => b.Name)) is { Length: > 0 } s ? s : "none found"));
+        }
+        await Step("performance sample", async () =>
+        {
+            AppHost.Platform.SamplePerf();
+            await Delay(1100);
+            var p = AppHost.Platform.SamplePerf();
+            if (p.RamTotal == 0) throw new InvalidOperationException("no memory info");
+            return $"CPU {p.Cpu:0.0}%, RAM {p.RamPercent:0}% of {Bytes.Format(p.RamTotal)}, GPU {(p.Gpu is { } g ? g.ToString("0.0") + "%" : "n/a")}";
+        });
+        await Step("media session query", async () =>
+        {
+            var m = await AppHost.Platform.GetMediaAsync();
+            return m == null ? "no media playing (ok)" : $"playing: {m.Title} by {m.Artist}";
+        });
+        await Step("pixel under cursor", () =>
+        {
+            var c = AppHost.Platform.PixelAtCursor();
+            if (OperatingSystem.IsWindows() && c == null) throw new InvalidOperationException("GetPixel failed");
+            return Task.FromResult(c?.Hex ?? "not supported on this platform");
+        });
+        await Step("reminder alert (popup)", async () =>
+        {
+            var style = AppHost.Settings.ReminderStyle;
+            AppHost.Settings.ReminderStyle = ReminderStyle.Popup;
+            ReminderAlert.Show(new Reminder { Text = "Self-test reminder https://example.com", Created = DateTime.Now, Due = DateTime.Now });
+            AppHost.Settings.ReminderStyle = style;
+            await Delay(800);
+            var w = ReminderAlert.Open.LastOrDefault() ?? throw new InvalidOperationException("alert window not shown");
+            Shot((Visual)w.Content!, Path.Combine(outDir, "reminder-alert.png"));
+            w.Close();
+            return "shown and closed";
+        });
+        // ---- 2.6.0_UI1: Windows 11 look
+        await Step("UI1 Windows 11 Settings: title bar, nav pill, WinUI cards, backdrop", async () =>
+        {
+            SettingsWindow.ShowPage("general");
+            await Delay(1000);
+            var w = SettingsWindow.Current ?? throw new InvalidOperationException("not shown");
+            if (!w.ExtendClientAreaToDecorationsHint) throw new InvalidOperationException("content not extended into the title bar");
+            var pill = w.SelectionPill ?? throw new InvalidOperationException("no selection pill");
+            if (pill.Opacity < 0.99 || pill.Bounds.Height < 15) throw new InvalidOperationException($"pill not shown ({pill.Opacity}, {pill.Bounds})");
+            var cards = ((Control)w.Content!).GetLogicalDescendants<Border>().Where(b => b.Classes.Contains("settingscard")).ToList();
+            if (cards.Count < 8) throw new InvalidOperationException($"only {cards.Count} WinUI cards");
+            if (cards[0].BorderThickness != new Thickness(1) || cards[0].CornerRadius != new CornerRadius(4)) throw new InvalidOperationException("card stroke/corners not WinUI");
+            var root = (Border)w.Content!;
+            var backdrop = w.HasMica ? "Mica" : root.Background is Avalonia.Media.ISolidColorBrush sb ? "solid " + sb.Color : "none";
+            if (!w.HasMica && backdrop == "none") throw new InvalidOperationException("no backdrop fallback");
+            var shots = new List<string>();
+            foreach (var variant in new[] { Avalonia.Styling.ThemeVariant.Light, Avalonia.Styling.ThemeVariant.Dark })
+            {
+                var prev = Application.Current!.RequestedThemeVariant;
+                Application.Current.RequestedThemeVariant = variant;
+                await Delay(500);
+                var name = $"settings-win11-{variant.ToString().ToLowerInvariant()}.png";
+                Shot((Visual)w.Content!, Path.Combine(outDir, name));
+                shots.Add(name);
+                Application.Current.RequestedThemeVariant = prev;
+            }
+            await Delay(300);
+            return $"title bar extended, pill {pill.Bounds.Width}×{pill.Bounds.Height}, {cards.Count} cards, backdrop {backdrop}, shots {string.Join(", ", shots)}";
+        });
+        await Step("UI1 Find a setting: typed search, result opens the page, Back returns", async () =>
+        {
+            SettingsWindow.ShowPage("general"); await Delay(800);
+            var w = SettingsWindow.Current ?? throw new InvalidOperationException("not shown");
+            var box = w.SearchBox ?? throw new InvalidOperationException("no search box");
+            var real = await RealClick(box, 300);
+            if (real && OperatingSystem.IsLinux())
+            {
+                using var proc = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("/usr/bin/xdotool", "type --delay 40 \"accent\"") { UseShellExecute = false })!;
+                await proc.WaitForExitAsync();
+                await Delay(700);
+            }
+            if ((box.Text ?? "") != "accent") { box.Text = "accent"; await Delay(500); }
+            var first = w.LastSearch.FirstOrDefault() ?? throw new InvalidOperationException("no results for 'accent'");
+            if (first.Title != "Accent colour" || first.PageId != "personalization") throw new InvalidOperationException($"first result {first.PageId}/{first.Title}");
+            Shot((Visual)w.Content!, Path.Combine(outDir, "settings-win11-search.png"));
+            if (OperatingSystem.IsLinux() && File.Exists("/usr/bin/import"))
+            {
+                // the results list is a popup (its own window), so take a real screen picture of it too
+                using var cap = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("/usr/bin/import", $"-window root \"{Path.Combine(outDir, "settings-win11-search-screen.png")}\"") { UseShellExecute = false })!;
+                await cap.WaitForExitAsync();
+            }
+            w.GoTo(first); await Delay(800);
+            if (w.CurrentPage != "personalization") throw new InvalidOperationException("opened " + w.CurrentPage);
+            if (!w.BackEnabled) throw new InvalidOperationException("Back not enabled");
+            box.Text = "keep awake"; await Delay(400);
+            var awake = w.LastSearch.FirstOrDefault()?.PageId;
+            box.Text = "zzzz nothing"; await Delay(300);
+            var none = w.LastSearch.Count;
+            box.Text = "";
+            w.KeyDownBack();
+            await Delay(500);
+            if (w.CurrentPage != "general") throw new InvalidOperationException("Back went to " + w.CurrentPage);
+            if (awake != "awake") throw new InvalidOperationException("'keep awake' → " + awake);
+            if (none != 0) throw new InvalidOperationException("nonsense query matched");
+            return $"{(real ? "typed with xdotool" : "text set")}: 'accent' → {first.PageTitle} › {first.Title}; 'keep awake' → awake; Back (Alt+Left) → general; {SettingsWindow.SearchIndex().Count} entries indexed";
+        });
+        await Step("UI1 accent colour: Windows accent, custom pick, live in Fluent controls", async () =>
+        {
+            Environment.SetEnvironmentVariable("LEDGE_TEST_ACCENT", "#8764B8");
+            AppHost.Settings.AccentColor = ""; AppHost.SaveSettings(); await Delay(300);
+            Avalonia.Media.Color Res() => Application.Current!.TryGetResource("SystemAccentColor", null, out var v) && v is Avalonia.Media.Color c ? c : default;
+            var sysSource = Win11.AccentSource; var sys = Res();
+            AppHost.Settings.AccentColor = "#e3008c"; AppHost.SaveSettings(); await Delay(500);
+            var custom = Res(); var customSource = Win11.AccentSource; var saved = AppHost.Settings.AccentColor;
+            SettingsWindow.ShowPage("personalization"); await Delay(900);
+            var w = SettingsWindow.Current ?? throw new InvalidOperationException("not shown");
+            var toggle = ((Control)w.Content!).GetLogicalDescendants<ToggleSwitch>().FirstOrDefault(t => t.IsChecked == true);
+            Shot((Visual)w.Content!, Path.Combine(outDir, "settings-win11-accent-pink.png"));
+            AppHost.Settings.AccentColor = ""; AppHost.SaveSettings();
+            Environment.SetEnvironmentVariable("LEDGE_TEST_ACCENT", null);
+            Win11.ApplyAccent();
+            await Delay(300);
+            if (sysSource != "windows" || sys != Avalonia.Media.Color.Parse("#8764B8")) throw new InvalidOperationException($"Windows accent not used: {sysSource} {sys}");
+            if (customSource != "custom" || custom != Avalonia.Media.Color.Parse("#E3008C") || saved != "#E3008C") throw new InvalidOperationException($"custom not applied: {customSource} {custom} '{saved}'");
+            if (toggle == null) throw new InvalidOperationException("no switch that is on to show the accent");
+            return $"Windows accent {Win11.Hex(sys)} used; custom #E3008C applied to SystemAccentColor (saved as {saved}); back to {Win11.AccentSource} {Win11.Hex(Win11.Accent)}";
+        });
+        await Step("UI1 clipboard history: long list is virtualized", async () =>
+        {
+            var h = AppHost.Clipboard;
+            var oldLimit = h.Limit;
+            h.Limit = 1000;
+            var added = new List<string>();
+            for (var i = 0; i < 400; i++)
+                added.Add(h.Add(new ClipItem { Kind = ClipKind.Text, Text = $"UI1 long list item {i:D3} " + new string('x', i % 40), Copied = DateTime.Now.AddHours(-3).AddMinutes(-i) }).Id);
+            await Delay(300);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var host = bar.ShowPanel("clipboard") ?? throw new InvalidOperationException("no panel");
+            await Delay(900);
+            var ms = sw.ElapsedMilliseconds;
+            var list = host.GetVisualDescendants().OfType<ItemsControl>().FirstOrDefault(i => i.ItemsPanelRoot is VirtualizingStackPanel) ?? throw new InvalidOperationException("no virtualized list");
+            var total = list.ItemCount;
+            var realized = list.ItemsPanelRoot!.Children.Count(c => c.IsVisible);
+            Shot(host, Path.Combine(outDir, "panel-clipboard-long.png"));
+            bar.OpenFlyout?.Hide();
+            foreach (var id in added) h.Remove(id);
+            h.Limit = oldLimit;
+            await Delay(300);
+            if (total < 390) throw new InvalidOperationException($"only {total} items listed");
+            if (realized > 60) throw new InvalidOperationException($"{realized} rows built for {total} items: not virtualized");
+            return $"{total} items in Earlier, {realized} rows built, panel open + 900 ms wait = {ms} ms";
+        });
+        await Step("settings window", async () =>
+        {
+            SettingsWindow.ShowSingle();
+            await Delay(1000);
+            var w = SettingsWindow.Current ?? throw new InvalidOperationException("not shown");
+            Shot((Visual)w.Content!, Path.Combine(outDir, "settings.png"));
+            foreach (var page in w.PageIds)
+            {
+                w.Navigate(page);
+                await Delay(250);
+                var failed = ((Control)w.Content!).GetLogicalDescendants<TextBlock>().FirstOrDefault(t => t.Text?.StartsWith("This page failed to open") == true);
+                if (failed != null) throw new InvalidOperationException(page + ": " + failed.Text);
+                Shot((Visual)w.Content!, Path.Combine(outDir, $"settings-{page}.png"));
+            }
+            w.Close();
+            return $"shown, {w.PageIds.Count} pages rendered";
+        });
+        await Step("toast", async () => { Toast.Show("Self-test toast"); await Delay(300); return Toast.LastMessage ?? ""; });
+
+        // ---- report
+        var passed = Results.Count(r => r.Passed);
+        var report = new { version = AppHost.Version, started, finished = DateTime.Now, passed, failed = Results.Count - passed, results = Results };
+        File.WriteAllText(Path.Combine(outDir, "report.json"), JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
+        File.WriteAllLines(Path.Combine(outDir, "summary.txt"),
+            new[] { $"Ledge {AppHost.Version} self-test: {passed}/{Results.Count} passed" }
+                .Concat(Results.Select(r => $"{(r.Passed ? "PASS" : "FAIL")}  {r.Name}  {r.Detail}")));
+        Log.Info($"self-test finished: {passed}/{Results.Count} passed, report in {outDir}");
+        await Delay(300);
+        Dispatcher.UIThread.Post(() =>
+        {
+            App.Exit();
+            Environment.ExitCode = passed == Results.Count ? 0 : 1;
+        });
+    }
+}

@@ -82,6 +82,7 @@ public static class Win11
         Color accent;
         string source;
         if (chosen.Length > 0 && Color.TryParse(chosen, out var c)) { accent = c; source = "custom"; }
+        else if (Look.PresetAccent is { Length: > 0 } pa && Color.TryParse(pa, out var pc)) { accent = pc; source = "preset"; }
         else if (SystemAccent() is { } sys) { accent = sys; source = "windows"; }
         else { accent = DefaultAccent; source = "default"; }
         var changed = accent != Accent || source != AccentSource;
@@ -105,6 +106,7 @@ public static class Win11
         dark["LedgeAccentIndicator"] = new SolidColorBrush(Shade(accent, 0.36));
         light["LedgeAccentText"] = new SolidColorBrush(Shade(accent, -0.32));
         dark["LedgeAccentText"] = new SolidColorBrush(Shade(accent, 0.54));
+        Look.Apply(app);
         if (changed) AccentChanged?.Invoke();
     }
 

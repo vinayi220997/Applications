@@ -1,0 +1,21 @@
+{
+  "id": "ledge.meeting",
+  "name": "Teams meeting",
+  "version": "1.0.0",
+  "publisher": "Ledge",
+  "description": "Teams meeting controls: mute, camera, hand, reactions, leave",
+  "assembly": "Ledge.Tool.Meeting.dll",
+  "sdk": "1.0",
+  "kind": "tool",
+  "sills": [
+    "Ledge.App.Ui.MeetingSill"
+  ],
+  "preinstalled": false,
+  "tools": [
+    {
+      "id": "meeting",
+      "title": "Teams meeting",
+      "icon": "AccountGroupOutline"
+    }
+  ]
+}

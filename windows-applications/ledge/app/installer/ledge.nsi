@@ -78,6 +78,13 @@ Section "Ledge (required)" SecMain
   File "${SRCDIR}\Ledge.exe"
   File "README.txt"
   File "license.txt"
+!ifdef PKGDIR
+  ; Extensions (tools) Ledge unpacks on start. The folder is replaced so a smaller install doesn't keep old packages.
+  RMDir /r "$INSTDIR\extensions"
+  SetOutPath "$INSTDIR\extensions"
+  File "${PKGDIR}\*.ledgeext"
+  SetOutPath "$INSTDIR"
+!endif
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
   CreateDirectory "$SMPROGRAMS\Ledge"
@@ -94,7 +101,7 @@ Section "Ledge (required)" SecMain
   WriteRegStr HKCU "${UNINSTKEY}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
   WriteRegDWORD HKCU "${UNINSTKEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTKEY}" "NoRepair" 1
-  WriteRegDWORD HKCU "${UNINSTKEY}" "EstimatedSize" 55000
+  WriteRegDWORD HKCU "${UNINSTKEY}" "EstimatedSize" 165000
 SectionEnd
 
 Section "Desktop shortcut" SecDesktop
@@ -117,6 +124,7 @@ Section "un.Ledge" UnSecMain
   Delete "$INSTDIR\Ledge.exe"
   Delete "$INSTDIR\README.txt"
   Delete "$INSTDIR\license.txt"
+  RMDir /r "$INSTDIR\extensions"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\Ledge\Ledge.lnk"

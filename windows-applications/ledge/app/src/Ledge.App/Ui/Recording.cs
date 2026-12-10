@@ -26,11 +26,14 @@ public static class RecordingService
     public static bool Paused => Current?.Paused == true;
     public static TimeSpan Elapsed => Current?.Elapsed ?? TimeSpan.Zero;
     public static string LastAudioNote { get; private set; } = "";
+    /// <summary>The window being recorded (window recordings), for the panel.</summary>
+    public static string? WindowTitle { get; private set; }
     /// <summary>The last finished recording (for the self-test and the panel).</summary>
     public static string? LastFile { get; private set; }
     public static event Action? Changed;
 
-    static void Raise() => Dispatcher.UIThread.Post(() => { Changed?.Invoke(); RecordingSill.LastPanel?.Refresh(); RecordingIndicator.Current?.Refresh(); });
+    static void Raise() => Dispatcher.UIThread.Post(() => { Changed?.Invoke(); RecordingIndicator.Current?.Refresh(); });
+    public static void NotifyChanged() => Raise();
 
     /// <summary>The screen under the pointer (or the main one), physical px.</summary>
     public static PixelRect ScreenArea()
@@ -41,6 +44,8 @@ public static class RecordingService
         return s?.Bounds ?? new PixelRect(0, 0, 1920, 1080);
     }
 
+    /// <summary>Starts recording: full screen (the screen under the pointer), a chosen screen, an area, or one window, which
+    /// keeps being recorded while you work in other windows in front of it.</summary>
     public static async Task<bool> StartAsync(CaptureKind kind, PixelRect? area = null)
     {
         if (Current != null || Starting) return false;
@@ -50,6 +55,7 @@ public static class RecordingService
             App.Bar?.OpenFlyout?.Hide();
             await Task.Delay(250);
             PixelRect rect;
+            var window = IntPtr.Zero;
             if (area is { } given) rect = given;
             else if (kind == CaptureKind.FullScreen) rect = ScreenArea();
             else
@@ -57,9 +63,17 @@ public static class RecordingService
                 var vs = CaptureService.VirtualScreen();
                 using var full = AppHost.Platform.CaptureScreen(vs);
                 if (full == null) { Toast.Show("Ledge couldn't capture the screen.", error: true); return false; }
-                if (await AreaOverlay.PickAsync(full, vs) is not { } box) return false;
-                rect = box;
+                var options = new SelectionOptions
+                {
+                    Tool = kind switch { CaptureKind.Window => SelectTool.Window, CaptureKind.Monitor => SelectTool.Screen, _ => SelectTool.Rectangle },
+                    Tools = new[] { SelectTool.Rectangle, SelectTool.Window, SelectTool.Screen },
+                    Multiple = false, OkText = "Record",
+                };
+                if (await AreaOverlay.PickSelectionAsync(full, vs, options) is not { } sel) return false;
+                rect = sel.Window?.Bounds ?? sel.Screen ?? sel.ExtentRect;
+                if (sel.Window != null) window = sel.Window.Handle;
             }
+            WindowTitle = window != IntPtr.Zero ? AppHost.Platform.VisibleWindows().FirstOrDefault(w => w.Handle == window)?.Title : null;
             // even size for H.264
             rect = new PixelRect(rect.X, rect.Y, Math.Max(2, rect.Width & ~1), Math.Max(2, rect.Height & ~1));
             if (O.Countdown)
@@ -67,7 +81,7 @@ public static class RecordingService
             var path = RecordingMath.NewPath(O.FolderOrDefault, DateTime.Now);
             var rec = AppHost.Platform.CreateRecorder();
             rec.Failed += msg => Dispatcher.UIThread.Post(async () => { Toast.Show(msg, error: true, seconds: 8); await StopAsync(); });
-            try { await rec.StartAsync(new RecordRequest(rect, path, O)); }
+            try { await rec.StartAsync(new RecordRequest(rect, path, O, window)); }
             catch (Exception ex)
             {
                 rec.Dispose();
@@ -128,7 +142,7 @@ public static class RecordingService
 public sealed class RecordingIndicator : Window
 {
     public static RecordingIndicator? Current { get; private set; }
-    readonly TextBlock _time = new() { FontSize = 14, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center, Foreground = Brushes.White, MinWidth = 52 };
+    readonly TextBlock _time = new() { FontSize = Ty.X(14), FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center, Foreground = Brushes.White, MinWidth = 52 };
     readonly Border _dot = new() { Width = 10, Height = 10, CornerRadius = new CornerRadius(5), Background = Brushes.Red, VerticalAlignment = VerticalAlignment.Center };
     readonly Button _pause, _stop;
 
@@ -231,7 +245,7 @@ public sealed class RecordingDoneWindow : Window
         var target = Path.Combine(Path.GetDirectoryName(FilePath)!, name + ".mp4");
         if (target == FilePath) return;
         if (File.Exists(target)) { Toast.Show("A recording with that name already exists.", error: true); return; }
-        try { File.Move(FilePath, target); FilePath = target; Toast.Show("Renamed"); RecordingSill.LastPanel?.Refresh(); }
+        try { File.Move(FilePath, target); FilePath = target; Toast.Show("Renamed"); RecordingService.NotifyChanged(); }
         catch (Exception ex) { Toast.Show("Couldn't rename: " + ex.Message, error: true); }
     }
 
@@ -251,126 +265,7 @@ public sealed class RecordingDoneWindow : Window
     {
         try { AppHost.Platform.Recycle(FilePath); Toast.Show("Moved to the Recycle Bin"); }
         catch (Exception ex) { Toast.Show("Couldn't delete: " + ex.Message, error: true); return; }
-        RecordingSill.LastPanel?.Refresh();
+        RecordingService.NotifyChanged();
         Close();
-    }
-}
-
-// =========================================================================== Screen recording tool
-public sealed class RecordingSill : Sill
-{
-    public override string Id => "record";
-    public override string Title => "Screen recording";
-    public override MaterialIconKind Icon => MaterialIconKind.RecordRec;
-    public override string Description => "Record the screen or an area to MP4, with your microphone and the PC's sound";
-    public override bool IsLive => RecordingService.Recording;
-    public override bool OpensWindows => true;
-    public override string? BarText => RecordingService.Recording ? (RecordingService.Paused ? "❚❚ " : "● ") + RecordingClock.Format(RecordingService.Elapsed) : null;
-
-    public static RecordingPanel? LastPanel { get; private set; }
-    public override Control CreatePanel() => LastPanel = new RecordingPanel();
-
-    public sealed class RecordingPanel : StackPanel
-    {
-        static RecordingOptions O => AppHost.Settings.Recording;
-        readonly StackPanel _idle, _live;
-        readonly TextBlock _time = new() { FontSize = 36, FontWeight = FontWeight.Light, HorizontalAlignment = HorizontalAlignment.Center };
-        readonly TextBlock _state = new() { HorizontalAlignment = HorizontalAlignment.Center, Opacity = 0.8 };
-        readonly Button _pause;
-        readonly StackPanel _files = new() { Spacing = 4 };
-        readonly TextBlock _note = U.Caption("");
-        int _fileCount = -1;
-
-        public RecordingPanel()
-        {
-            Spacing = 8;
-            Button Big(string text, string name, MaterialIconKind icon, CaptureKind kind, bool accent)
-            {
-                var b = U.BtnAsync(text, async () => { await RecordingService.StartAsync(kind); }, icon, accent);
-                AutomationProperties.SetName(b, name);
-                b.HorizontalAlignment = HorizontalAlignment.Stretch;
-                return b;
-            }
-            var grid = new UniformGrid { Columns = 2 };
-            grid.Children.Add(Big("Record area", "Record area", MaterialIconKind.SelectDrag, CaptureKind.Area, true).Also(b => b.Margin = new Thickness(0, 0, 4, 0)));
-            grid.Children.Add(Big("Full screen", "Record full screen", MaterialIconKind.Monitor, CaptureKind.FullScreen, false).Also(b => b.Margin = new Thickness(4, 0, 0, 0)));
-            ToggleSwitch Sw(string label, bool value, Action<bool> set)
-            {
-                var t = new ToggleSwitch { IsChecked = value, OnContent = "", OffContent = "" };
-                AutomationProperties.SetName(t, label);
-                t.IsCheckedChanged += (_, _) => U.Safe(() => { set(t.IsChecked == true); AppHost.Settings.Save(); });
-                var row = new DockPanel();
-                DockPanel.SetDock(t, Avalonia.Controls.Dock.Right);
-                row.Children.Add(t); row.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
-                return t.Also(_ => _rows.Add(row));
-            }
-            Sw("Microphone", O.Microphone, v => O.Microphone = v);
-            Sw("Device audio", O.DeviceAudio, v => O.DeviceAudio = v);
-            Sw("Show the mouse pointer", O.ShowCursor, v => O.ShowCursor = v);
-            _idle = U.Col(8, grid);
-            foreach (var r in _rows) _idle.Children.Add(r);
-            _idle.Children.Add(U.Caption($"MP4 (H.264{(O.Microphone || O.DeviceAudio ? " + AAC sound" : "")}) • {O.Fps} fps • {O.Quality} quality • {O.Resolution switch { RecordResolution.P1080 => "up to 1080p", RecordResolution.P720 => "up to 720p", RecordResolution.P480 => "up to 480p", _ => "original size" }} • saved in {O.FolderOrDefault}"));
-
-            _pause = U.Btn("Pause", RecordingService.TogglePause, MaterialIconKind.Pause);
-            AutomationProperties.SetName(_pause, "Pause recording");
-            var stop = U.BtnAsync("Stop", async () => { await RecordingService.StopAsync(); }, MaterialIconKind.Stop, accent: true);
-            AutomationProperties.SetName(stop, "Stop recording");
-            _live = U.Col(8, U.Card(U.Col(4, _time, _state)), U.Row(8, _pause, stop).Also(r => r.HorizontalAlignment = HorizontalAlignment.Center), _note);
-
-            Children.Add(_idle);
-            Children.Add(_live);
-            Children.Add(U.Separator());
-            Children.Add(new TextBlock { Text = "Recordings", FontWeight = FontWeight.SemiBold });
-            Children.Add(_files);
-            Children.Add(U.Row(6,
-                U.Btn("Open folder", () => { Directory.CreateDirectory(O.FolderOrDefault); AppHost.Platform.Open(O.FolderOrDefault); }, MaterialIconKind.FolderOpenOutline),
-                U.Btn("Settings", () => SettingsWindow.ShowPage("record"), MaterialIconKind.CogOutline)));
-            U.Live(this, Refresh);
-            Refresh();
-        }
-
-        readonly List<Control> _rows = new();
-
-        public void Refresh()
-        {
-            var rec = RecordingService.Recording;
-            _idle.IsVisible = !rec;
-            _live.IsVisible = rec;
-            if (rec)
-            {
-                _time.Text = RecordingClock.Format(RecordingService.Elapsed);
-                _state.Text = RecordingService.Paused ? "Paused" : "Recording";
-                _pause.Content = U.Row(4, U.Icon(RecordingService.Paused ? MaterialIconKind.Play : MaterialIconKind.Pause, 16), new TextBlock { Text = RecordingService.Paused ? "Resume" : "Pause" });
-                _note.Text = RecordingService.LastAudioNote;
-            }
-            var files = RecordingMath.List(O.FolderOrDefault);
-            if (files.Count != _fileCount || files.FirstOrDefault()?.Path != (_files.Tag as string)) RenderFiles(files);
-        }
-
-        void RenderFiles(List<RecordingFile> files)
-        {
-            _fileCount = files.Count;
-            _files.Tag = files.FirstOrDefault()?.Path;
-            _files.Children.Clear();
-            if (files.Count == 0) { _files.Children.Add(U.Caption("Your recordings appear here.")); return; }
-            foreach (var f in files.Take(6))
-            {
-                var path = f.Path;
-                var name = new TextBlock { Text = Path.GetFileNameWithoutExtension(path), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-                var info = U.Caption($"{f.Time:ddd HH:mm} • {StorageUsage.Size(f.Bytes)}");
-                var play = U.IconButton(MaterialIconKind.Play, "Play", () => AppHost.Platform.Open(path), 14);
-                var share = U.IconButton(MaterialIconKind.ShareVariantOutline, "Share", () => { if (TopLevel.GetTopLevel(this) is { } tl) _ = CaptureService.ShareAsync(tl, new[] { path }, null, Path.GetFileName(path)); }, 14);
-                var show = U.IconButton(MaterialIconKind.FolderOutline, "Show in folder", () => AppHost.Platform.ShowInFolder(path), 14);
-                var del = U.IconButton(MaterialIconKind.DeleteOutline, "Delete", () => { AppHost.Platform.Recycle(path); Toast.Show("Moved to the Recycle Bin"); _fileCount = -1; Refresh(); }, 14);
-                AutomationProperties.SetName(del, "Delete recording " + Path.GetFileName(path));
-                AutomationProperties.SetName(play, "Play recording " + Path.GetFileName(path));
-                var row = new DockPanel();
-                var btns = U.Row(0, play, share, show, del);
-                DockPanel.SetDock(btns, Avalonia.Controls.Dock.Right);
-                row.Children.Add(btns); row.Children.Add(U.Col(0, name, info));
-                _files.Children.Add(row);
-            }
-            if (files.Count > 6) _files.Children.Add(U.Caption($"+ {files.Count - 6} more in the folder"));
-        }
     }
 }

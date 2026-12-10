@@ -36,6 +36,13 @@ public sealed class WindowsRecorder : IScreenRecorder
     [StructLayout(LayoutKind.Sequential)] struct CURSORINFO { public int cbSize, flags; public IntPtr hCursor; public POINT pt; }
     [StructLayout(LayoutKind.Sequential)] struct ICONINFO { public bool fIcon; public int xHotspot, yHotspot; public IntPtr hbmMask, hbmColor; }
     const uint SRCCOPY = 0x00CC0020, CAPTUREBLT = 0x40000000;
+    [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleBitmap(IntPtr dc, int w, int h);
+    [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+    [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT r, int size);
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
 
     readonly RecordingClock _clock = new();
     RecordRequest? _req;
@@ -162,7 +169,11 @@ public sealed class WindowsRecorder : IScreenRecorder
         var dib = CreateDIBSection(screen, ref bi, 0, out var bits, IntPtr.Zero, 0);
         var old = SelectObject(mem, dib);
         double kx = _w / (double)a.Width, ky = _h / (double)a.Height;
-        if (_w != a.Width) SetStretchBltMode(mem, 4 /* HALFTONE */);
+        if (_w != a.Width || _req.Window != IntPtr.Zero) SetStretchBltMode(mem, 4 /* HALFTONE */);
+        var win = _req.Window;
+        IntPtr wMem = win != IntPtr.Zero ? CreateCompatibleDC(screen) : IntPtr.Zero, wBmp = IntPtr.Zero, wOld = IntPtr.Zero;
+        int wBmpW = 0, wBmpH = 0;
+        byte[]? lastNv12 = null;
         var frameLen = TimeSpan.FromSeconds(1.0 / _fps);
         long index = 0;
         var lastThumb = TimeSpan.MinValue;
@@ -175,11 +186,37 @@ public sealed class WindowsRecorder : IScreenRecorder
                 var now = _clock.Elapsed;
                 if (now < due) { Thread.Sleep(Math.Max(1, (int)(due - now).TotalMilliseconds)); continue; }
                 if (now - due > frameLen * 3) index = (long)(now.Ticks / frameLen.Ticks);   // fell behind: skip ahead
-                var ok = _w == a.Width && _h == a.Height
-                    ? BitBlt(mem, 0, 0, _w, _h, screen, a.X, a.Y, SRCCOPY | CAPTUREBLT)
-                    : StretchBlt(mem, 0, 0, _w, _h, screen, a.X, a.Y, a.Width, a.Height, SRCCOPY | CAPTUREBLT);
-                if (!ok) { Thread.Sleep(5); continue; }
-                if (o.ShowCursor) DrawCursor(mem, a.X, a.Y, kx, ky);
+                bool ok;
+                if (win != IntPtr.Zero)
+                {
+                    if (!IsWindow(win)) { Fail("The window being recorded was closed, so the recording stopped. The video so far is saved."); break; }
+                    if (IsIconic(win) || !GetWindowRect(win, out var wr) || wr.Right <= wr.Left || wr.Bottom <= wr.Top)
+                    {   // minimized: Windows doesn't draw it, so the last picture stays
+                        if (lastNv12 != null) _frames.TryAdd((lastNv12, TimeSpan.FromTicks(frameLen.Ticks * index)), 200);
+                        index++; continue;
+                    }
+                    int ww = wr.Right - wr.Left, wh = wr.Bottom - wr.Top;
+                    if (ww != wBmpW || wh != wBmpH)
+                    {
+                        if (wBmp != IntPtr.Zero) { SelectObject(wMem, wOld); DeleteObject(wBmp); }
+                        wBmp = CreateCompatibleBitmap(screen, ww, wh); wOld = SelectObject(wMem, wBmp); wBmpW = ww; wBmpH = wh;
+                    }
+                    if (DwmGetWindowAttribute(win, 9 /* EXTENDED_FRAME_BOUNDS */, out var fr, Marshal.SizeOf<RECT>()) != 0) fr = wr;
+                    int fx = Math.Clamp(fr.Left - wr.Left, 0, ww - 1), fy = Math.Clamp(fr.Top - wr.Top, 0, wh - 1);
+                    int fw = Math.Clamp(fr.Right - fr.Left, 1, ww - fx), fh = Math.Clamp(fr.Bottom - fr.Top, 1, wh - fy);
+                    ok = PrintWindow(win, wMem, 2 /* PW_RENDERFULLCONTENT */)
+                         && StretchBlt(mem, 0, 0, _w, _h, wMem, fx, fy, fw, fh, SRCCOPY);
+                    if (!ok) { Thread.Sleep(5); continue; }
+                    if (o.ShowCursor) DrawCursor(mem, fr.Left, fr.Top, _w / (double)fw, _h / (double)fh);
+                }
+                else
+                {
+                    ok = _w == a.Width && _h == a.Height
+                        ? BitBlt(mem, 0, 0, _w, _h, screen, a.X, a.Y, SRCCOPY | CAPTUREBLT)
+                        : StretchBlt(mem, 0, 0, _w, _h, screen, a.X, a.Y, a.Width, a.Height, SRCCOPY | CAPTUREBLT);
+                    if (!ok) { Thread.Sleep(5); continue; }
+                    if (o.ShowCursor) DrawCursor(mem, a.X, a.Y, kx, ky);
+                }
                 var nv12 = new byte[_w * _h * 3 / 2];
                 unsafe
                 {
@@ -193,6 +230,7 @@ public sealed class WindowsRecorder : IScreenRecorder
                         lock (_frameGate) { _last?.Dispose(); _last = thumb; }
                     }
                 }
+                lastNv12 = nv12;
                 _frames.TryAdd((nv12, TimeSpan.FromTicks(frameLen.Ticks * index)), 200);   // the encoder is behind: drop this frame
                 index++;
             }
@@ -200,7 +238,9 @@ public sealed class WindowsRecorder : IScreenRecorder
         catch (Exception ex) { Fail("Recording stopped: " + ex.Message); }
         finally
         {
-            SelectObject(mem, old); DeleteObject(dib); DeleteDC(mem); ReleaseDC(IntPtr.Zero, screen);
+            SelectObject(mem, old); DeleteObject(dib); DeleteDC(mem);
+            if (wMem != IntPtr.Zero) { if (wBmp != IntPtr.Zero) { SelectObject(wMem, wOld); DeleteObject(wBmp); } DeleteDC(wMem); }
+            ReleaseDC(IntPtr.Zero, screen);
             _frames.CompleteAdding();
         }
     }

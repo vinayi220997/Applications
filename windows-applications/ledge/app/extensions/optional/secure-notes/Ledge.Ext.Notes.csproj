@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>Ledge.Ext.Notes</AssemblyName>
+    <RootNamespace>Ledge.Ext.Notes</RootNamespace>
+    <ExtensionId>ledge.notes</ExtensionId>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- the shared panel helpers (W) -->
+    <Compile Include="../password-wallet/Ui.cs" Link="Ui.cs" />
+    <Compile Include="../password-wallet/WalletModel.cs" Link="WalletModel.cs" />
+  </ItemGroup>
+</Project>

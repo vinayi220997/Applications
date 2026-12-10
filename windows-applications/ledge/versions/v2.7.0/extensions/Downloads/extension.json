@@ -1,0 +1,12 @@
+{
+  "id": "ledge.downloads",
+  "name": "Browser downloads",
+  "version": "1.0.0",
+  "publisher": "Ledge",
+  "description": "Your Chrome and Edge downloads in one place: progress, pause, resume, cancel, retry, open and a history that stays after the browser forgets it.",
+  "assembly": "Ledge.Ext.Downloads.dll",
+  "entry": "Ledge.Ext.Downloads.DownloadsExtension",
+  "sdk": "1.0",
+  "tools": [ { "id": "downloads", "title": "Downloads", "icon": "TrayArrowDown" } ],
+  "permissions": [ "browser", "files" ]
+}

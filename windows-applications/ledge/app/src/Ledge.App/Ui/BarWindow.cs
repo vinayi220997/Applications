@@ -17,11 +17,19 @@ namespace Ledge.App.Ui;
 /// <summary>The bar docked on a screen edge.</summary>
 public sealed partial class BarWindow : Window
 {
-    public IReadOnlyList<Sill> Sills { get; } = Sill.CreateAll();
+    public IReadOnlyList<Sill> Sills { get; private set; } = Sill.CreateAll();
+
+    /// <summary>Extensions were turned on, off, installed or removed: re-reads the tool list and rebuilds the bar.</summary>
+    public void ReloadSills() { Sills = Sill.CreateAll(); Build(); }
     readonly Dictionary<Sill, (Control Container, TextBlock? Text, Button Button)> _items = new();
     readonly Border _root = new();
+    /// <summary>The space that holds All tools (where tools in use appear); pop-ups fall back to it as their anchor.</summary>
     StackPanel _main = new();
+    /// <summary>Pinned at the start of the row: the profile space (and the island's grip).</summary>
+    StackPanel _start = new();
+    /// <summary>Pinned at the very end of the bar: More (and the island's Hide / Minimize).</summary>
     StackPanel _end = new();
+    readonly List<string> _placed = new();
     // smart bar: recently used / live tools in front, kept tools after, the rest in the background (All tools)
     StackPanel _activeHost = new();
     Border _divider = new();
@@ -31,7 +39,8 @@ public sealed partial class BarWindow : Window
     /// <summary>Tools currently in the front ("in use") section of the smart bar.</summary>
     public IReadOnlyList<string> ActiveTools => _shownActive;
     public PixelRect DockedRect { get; private set; }
-    public Flyout? OpenFlyout { get; private set; }
+    /// <summary>The open tool panel (its own window since 2.9.0_UI1; the name is kept for extensions).</summary>
+    public ToolPanel? OpenFlyout { get; private set; }
     public Control? OpenPanel { get; private set; }
     bool Vertical => Island ? AppHost.Settings.IslandOrientation == IslandOrientation.Vertical : AppHost.Settings.Edge is DockEdge.Left or DockEdge.Right;
     static bool Island => AppHost.Settings.Floating;
@@ -74,6 +83,7 @@ public sealed partial class BarWindow : Window
         var all = Screens.All;
         if (all.Count == 0) return;
         if (Island) { DockIsland(); return; }
+        StopIslandMotion(); // an island grow/move still running would set the island's size on the docked bar
         SizeToContent = SizeToContent.Manual;
         MaxWidth = double.PositiveInfinity; MaxHeight = double.PositiveInfinity;
         var screen = AppHost.Settings.MonitorIndex < all.Count ? all[AppHost.Settings.MonitorIndex] : Screens.Primary ?? all[0];
@@ -105,7 +115,8 @@ public sealed partial class BarWindow : Window
     /// <summary>Tools currently on the bar, left to right (top to bottom).</summary>
     IEnumerable<Sill> BarOrder()
     {
-        var ids = Smart ? _shownActive.Concat(AppHost.Settings.EnabledSills.Where(AppHost.Settings.PinnedSills.Contains)) : AppHost.Settings.EnabledSills;
+        var st = AppHost.Settings;
+        var ids = Smart ? _shownActive.Concat(_placed) : _placed;
         foreach (var id in ids)
             if (Sills.FirstOrDefault(s => s.Id == id) is { } sill && _items.TryGetValue(sill, out var it) && it.Container.IsVisible && it.Container.Parent != null)
                 yield return sill;
@@ -143,12 +154,12 @@ public sealed partial class BarWindow : Window
         if (Smart)
         {
             var inUse = _shownActive.Select(id => Sills.FirstOrDefault(x => x.Id == id)).OfType<Sill>().ToList();
-            var keptTools = st.EnabledSills.Where(st.PinnedSills.Contains).Select(id => Sills.FirstOrDefault(x => x.Id == id)).OfType<Sill>().ToList();
+            var keptTools = st.EnabledSills.Where(st.IsKept).Select(id => Sills.FirstOrDefault(x => x.Id == id)).OfType<Sill>().ToList();
             var off = Sills.Where(x => !st.EnabledSills.Contains(x.Id)).ToList();
             var rest = Sills.Except(inUse).Except(keptTools).Except(off).ToList();
             string? Left(Sill x) => AppHost.Activity.IsActive(x.Id) ? $"{Math.Ceiling(AppHost.Activity.Remaining(x.Id).TotalMinutes)} min left" : "in use";
             body.Children.Add(Section("In use now", inUse.Select(x => Tile(x, Left(x)))));
-            body.Children.Add(Section("Kept on the bar", keptTools.Select(x => Tile(x, null))));
+            body.Children.Add(Section("In the profile " + st.CurrentProfile.Name, keptTools.Select(x => Tile(x, null))));
             body.Children.Add(Section("More tools", rest.Select(x => Tile(x, null))));
             body.Children.Add(Section("Turned off · right-click to turn on", off.Select(x => Tile(x, null))));
             body.Children.Add(U.Caption($"Tools you open come to the front of the bar for {st.ActiveToolMinutes} min after you last use them. Right-click a tool to keep it on the bar."));
@@ -163,17 +174,8 @@ public sealed partial class BarWindow : Window
         DockPanel.SetDock(actions, Avalonia.Controls.Dock.Right);
         head.Children.Add(actions);
         head.Children.Add(U.Row(8, U.Icon(MaterialIconKind.ViewGridOutline, 18), new TextBlock { Text = "All tools", FontSize = 15, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center }));
-        var host = new Border { Width = Math.Min(w, 400), Padding = new Thickness(2), Child = U.Col(8, head, U.Scroll(body, h)) };
-        Motion.In(host, 0, Placement == PlacementMode.Bottom ? -8 : 8);
-        var flyout = new LedgeFlyout { Content = host, Placement = Placement, ShowMode = FlyoutShowMode.Standard };
-        flyout.Opened += (_, _) =>
-        {
-            if (AppHost.Settings.ProtectFromCapture && TopLevel.GetTopLevel(host) is { } tl) AppHost.Platform.ExcludeFromCapture(tl, true);
-            Dispatcher.UIThread.Post(() => AvoidSidePanel(flyout, host), DispatcherPriority.Background);
-        };
-        flyout.Closed += (_, _) => { if (OpenFlyout == flyout) { OpenFlyout = null; OpenPanel = null; ArrangeActive(); } };
-        OpenFlyout = flyout; OpenPanel = host;
-        flyout.ShowAt(anchor);
+        var host = new Border { Width = Math.Min(w, 400), Child = U.Col(8, head, U.Scroll(body, h)) };
+        OpenToolPanel(host, anchor, "", false);
         return host;
     }
 
@@ -193,27 +195,30 @@ public sealed partial class BarWindow : Window
         };
         if (Application.Current != null)
             Application.Current.RequestedThemeVariant = AppHost.Settings.Theme switch { ThemeMode.Dark => ThemeVariant.Dark, ThemeMode.Light => ThemeVariant.Light, _ => ThemeVariant.Default };
-        _root.Background = new SolidColorBrush(dark ? Color.Parse("#D91C1C20") : Color.Parse("#E6F4F4F6"));
-        _root.BorderBrush = new SolidColorBrush(dark ? Color.Parse("#33FFFFFF") : Color.Parse("#22000000"));
+        // UI1: the bar uses the theme preset's surface; glass (Mica / acrylic) lets the desktop show through a little
+        var p = Look.Current;
+        var surface = Color.Parse(dark ? p.DarkSurface : p.LightSurface);
+        var bg = Color.Parse(dark ? p.DarkBg : p.LightBg);
+        Color A(Color c, byte a) => Color.FromArgb(a, c.R, c.G, c.B);
         var floating = AppHost.Settings.Style == BarStyle.Floating || Island;
+        var backdrop = AppHost.Settings.Backdrop;
+        _root.Background = new SolidColorBrush(backdrop switch
+        {
+            Backdrop.Solid => surface,
+            Backdrop.Acrylic => A(floating ? surface : bg, floating ? (byte)0xE0 : (byte)0xB0),
+            _ => A(surface, floating ? (byte)0xF5 : (byte)0xE6),
+        });
+        _root.BorderBrush = new SolidColorBrush(Color.FromArgb(dark ? (byte)0x2A : (byte)0x18, dark ? (byte)255 : (byte)0, dark ? (byte)255 : (byte)0, dark ? (byte)255 : (byte)0));
         _root.BorderThickness = floating ? new Thickness(1) : AppHost.Settings.Edge switch
         {
             DockEdge.Bottom => new Thickness(0, 1, 0, 0), DockEdge.Top => new Thickness(0, 0, 0, 1),
             DockEdge.Left => new Thickness(0, 0, 1, 0), _ => new Thickness(1, 0, 0, 0),
         };
-        _root.CornerRadius = Island ? new CornerRadius(AppHost.Settings.Style == BarStyle.Floating ? 12 : 6) : floating ? new CornerRadius(12) : new CornerRadius(0);
+        _root.CornerRadius = floating ? new CornerRadius(Look.Radius + 4) : new CornerRadius(0);
+        _root.BoxShadow = floating ? BoxShadows.Parse(dark ? "0 2 6 0 #50000000" : "0 2 6 0 #22000000") : default;
         _root.Margin = floating ? new Thickness(4) : new Thickness(0);
         _root.HorizontalAlignment = floating && !Vertical && !Island ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
         _root.VerticalAlignment = floating && Vertical && !Island ? VerticalAlignment.Center : VerticalAlignment.Stretch;
-        if (floating) _root.Background = new SolidColorBrush(dark ? Color.Parse("#F01E1E22") : Color.Parse("#F5F7F7F9"));
-        if (Island) _root.Background = new SolidColorBrush(AppHost.Settings.Backdrop switch
-        {
-            Backdrop.Solid => dark ? Color.Parse("#FF202024") : Color.Parse("#FFF3F3F5"),
-            Backdrop.Acrylic => dark ? Color.Parse("#D0202024") : Color.Parse("#D8F3F3F5"),
-            _ => dark ? Color.Parse("#F01E1E22") : Color.Parse("#F5F7F7F9"),
-        });
-        if (!floating && AppHost.Settings.Backdrop == Backdrop.Solid) _root.Background = new SolidColorBrush(dark ? Color.Parse("#FF202024") : Color.Parse("#FFF3F3F5"));
-        if (!floating && AppHost.Settings.Backdrop == Backdrop.Acrylic) _root.Background = new SolidColorBrush(dark ? Color.Parse("#99202024") : Color.Parse("#A6F3F3F5"));
         TransparencyLevelHint = floating
             ? new[] { WindowTransparencyLevel.Transparent, WindowTransparencyLevel.None }
             : AppHost.Settings.Backdrop switch
@@ -224,102 +229,137 @@ public sealed partial class BarWindow : Window
             };
     }
 
+    bool _buildPending;
+
+    /// <summary>Rebuilds the bar. While a tool's popup is open the rebuild waits until it closes: rebuilding replaces the
+    /// button the popup hangs from, which closed the popup under the user (Launcher "add app", settings saved from a panel).</summary>
     public void Build()
+    {
+        if (OpenFlyout != null) { _buildPending = true; return; }
+        BuildNow();
+    }
+
+    void OnFlyoutClosed()
+    {
+        OpenFlyout = null; OpenPanel = null;
+        SetOpenIndicator(null);
+        if (_buildPending) { _buildPending = false; BuildNow(); Dock(); }
+        else ArrangeActive();
+    }
+
+    /// <summary>Runs <paramref name="f"/> (a file picker or dialog opened from a popup) without the popup closing when the
+    /// dialog takes the focus, then gives the focus back to the bar so clicking elsewhere closes the popup as usual.</summary>
+    public static async Task<T> HoldPopup<T>(Func<Task<T>> f)
+    {
+        // panels are windows now and don't close when a dialog takes the focus; this only counts open dialogs (so
+        // "close when clicking outside" leaves the panel alone) and gives the focus back to the panel afterwards
+        var panel = App.Bar?.OpenFlyout;
+        HeldPopups++;
+        try { return await f(); }
+        finally
+        {
+            HeldPopups--;
+            if (panel is { IsOpen: true }) { try { panel.Activate(); } catch { } }
+        }
+    }
+
+    /// <summary>How many dialogs opened from a popup are open now (for tests).</summary>
+    public static int HeldPopups { get; private set; }
+
+    void BuildNow()
     {
         ApplyTheme();
         _items.Clear();
+        _indicators.Clear();
+        _placed.Clear();
+        var st = AppHost.Settings;
+        var profile = st.CurrentProfile;
         var orientation = Vertical ? Orientation.Vertical : Orientation.Horizontal;
-        _main = new StackPanel { Orientation = orientation, Spacing = 2, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
-        _end = new StackPanel { Orientation = orientation, Spacing = 2, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+        StackPanel Strip() => new() { Orientation = orientation, Spacing = 2, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+        _start = Strip();
+        _end = Strip();
 
-        var all = new Button { Classes = { "bar" }, Content = U.Icon(MaterialIconKind.ViewGridOutline, IconSize), Padding = ItemPadding };
-        ToolTip.SetTip(all, "All tools");
-        Avalonia.Automation.AutomationProperties.SetName(all, "All tools");
-        all.Click += (_, _) => ShowAllTools(all);
-        if (AppHost.Settings.ShowToolsButton) _main.Children.Add(all);
-
-        _activeHost = new StackPanel { Orientation = orientation, Spacing = 2, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+        _activeHost = Strip();
         _divider = new Border
         {
             Width = Vertical ? 14 : 1, Height = Vertical ? 1 : 14, Margin = Vertical ? new Thickness(0, 4) : new Thickness(4, 0),
-            Background = new SolidColorBrush(Color.FromArgb(0x50, 0x80, 0x80, 0x80)), IsVisible = false, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center,
+            IsVisible = false, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center,
         };
+        _divider.Res(Border.BackgroundProperty, "LedgeStroke");
         _shownActive.Clear();
         _timerLines.Clear();
-        if (Smart) { _main.Children.Add(_activeHost); _main.Children.Add(_divider); }
 
-        foreach (var id in AppHost.Settings.EnabledSills)
+        // every turned-on tool gets its button (tools outside the spaces come to the front while in use)
+        var kept = profile.AllItems.ToHashSet();
+        var buttons = new Dictionary<string, Control>();
+        foreach (var id in st.EnabledSills)
         {
             var sill = Sills.FirstOrDefault(s => s.Id == id);
             if (sill == null) continue;
-            if (sill is CopyDeckSill && !AppHost.Settings.DeckEnabled) continue;
-            var kept = !Smart || AppHost.Settings.PinnedSills.Contains(id);
-            var item = CreateItem(sill, timerLine: !kept);
-            if (!kept) continue; // background: shown in front only while in use, otherwise under All tools
-            var target = sill is CalendarSill ? _end : _main;
-            target.Children.Add(item);
-            if (sill is LauncherSill)
-                foreach (var g in AppHost.Launcher.Groups) _main.Children.Add(LauncherSill.GroupButton(g, this));
+            if (sill.Id == "deck" && !st.DeckEnabled) continue;
+            buttons[id] = CreateItem(sill, timerLine: !kept.Contains(id));
         }
 
+        // the profile's spaces
+        var spaceStrips = new List<(BarSpaceDef Def, StackPanel Strip)>();
+        StackPanel? hostStrip = null;
+        foreach (var def in profile.Spaces)
+        {
+            var strip = Strip();
+            foreach (var item in def.Items)
+            {
+                if (item == BarProfile.AllToolsItem)
+                {
+                    if (!st.ShowToolsButton) continue;
+                    var all = new Button { Classes = { "bar" }, Content = U.Icon(MaterialIconKind.ViewGridOutline, IconSize), Padding = ItemPadding };
+                    ToolTip.SetTip(all, "All tools");
+                    Avalonia.Automation.AutomationProperties.SetName(all, "All tools");
+                    all.Click += (_, _) => ShowAllTools(all);
+                    strip.Children.Add(all);
+                    if (Smart && hostStrip == null) { strip.Children.Add(_activeHost); strip.Children.Add(_divider); hostStrip = strip; }
+                    continue;
+                }
+                if (!buttons.TryGetValue(item, out var button)) continue;
+                if (button.Parent != null) continue; // one button per tool even when a tool is in two spaces
+                strip.Children.Add(button);
+                _placed.Add(item);
+                if (Sills.FirstOrDefault(x => x.Id == item) is { } owner)
+                    foreach (var extra in owner.ExtraBarButtons(this)) strip.Children.Add(extra);
+            }
+            spaceStrips.Add((def, strip));
+        }
+        // tools in use go to the space with All tools; without one, to the profile space (or the first space)
+        if (Smart && hostStrip == null)
+        {
+            hostStrip = profile.ShowProfileSpace || spaceStrips.Count == 0 ? _start : spaceStrips[0].Strip;
+            if (hostStrip != _start) { hostStrip.Children.Insert(0, _divider); hostStrip.Children.Insert(0, _activeHost); }
+        }
+        _main = hostStrip ?? spaceStrips.FirstOrDefault().Strip ?? _start;
+
+        // profile space (pinned first) and More (pinned last)
+        if (profile.ShowProfileSpace) _start.Children.Add(ProfileSpace(profile));
+        if (Smart && hostStrip == _start) { _start.Children.Add(_activeHost); _start.Children.Add(_divider); }
         var more = new Button { Classes = { "bar" }, Content = U.Icon(MaterialIconKind.DotsHorizontal, IconSize), Padding = ItemPadding };
         ToolTip.SetTip(more, "More");
         Avalonia.Automation.AutomationProperties.SetName(more, "More");
         more.Click += (_, _) => { var m = BuildContextMenu(); m.PlacementTarget = more; m.Open(more); };
-        if (AppHost.Settings.ShowMoreButton) _end.Children.Add(more);
+        if (st.ShowMoreButton) _end.Children.Add(more);
 
-        Control layout;
-        if (Island)
+        if (Island) AddIslandControls(orientation);
+        var floating = Island || st.Style == BarStyle.Floating;
+        var pad = Vertical ? new Thickness(0, 4) : new Thickness(4, 0);
+        _start.Margin = _end.Margin = pad;
+        var row = new BarRowPanel(Vertical, spaceStrips.Select(x => !floating && x.Def.Width == SectionWidth.Fill), floating ? SectionPosition.Center : st.PanelPosition, stretch: !floating);
+        row.Children.Add(_start);
+        foreach (var (def, strip) in spaceStrips)
         {
-            AddIslandControls(orientation);
-            var sp = new StackPanel { Orientation = orientation, Spacing = 4 };
-            _main.Margin = Vertical ? new Thickness(0, 2, 0, 0) : new Thickness(2, 0, 0, 0);
-            _end.Margin = Vertical ? new Thickness(0, 0, 0, 4) : new Thickness(0, 0, 4, 0);
-            sp.Children.Add(_main);
-            sp.Children.Add(_end);
-            layout = sp;
+            strip.Margin = pad;
+            row.Children.Add(new SpaceScroller(strip, Vertical, floating ? SectionPosition.Left : def.Align, def.Name));
         }
-        else if (AppHost.Settings.Style == BarStyle.Floating)
-        {
-            var sp = new StackPanel { Orientation = orientation, Spacing = 6 };
-            _main.Margin = Vertical ? new Thickness(0, 6, 0, 0) : new Thickness(6, 0, 0, 0);
-            _end.Margin = Vertical ? new Thickness(0, 0, 0, 6) : new Thickness(0, 0, 6, 0);
-            sp.Children.Add(_main);
-            sp.Children.Add(_end);
-            layout = sp;
-        }
-        else if (AppHost.Settings.CenterTools)
-        {
-            var g = new Grid();
-            _main.HorizontalAlignment = Vertical ? HorizontalAlignment.Center : HorizontalAlignment.Center;
-            _main.VerticalAlignment = VerticalAlignment.Center;
-            _end.HorizontalAlignment = Vertical ? HorizontalAlignment.Center : HorizontalAlignment.Right;
-            _end.VerticalAlignment = Vertical ? VerticalAlignment.Bottom : VerticalAlignment.Center;
-            _main.Margin = new Thickness(6); _end.Margin = new Thickness(6);
-            g.Children.Add(_main);
-            g.Children.Add(_end);
-            layout = g;
-        }
-        else if (Vertical)
-        {
-            var dp = new DockPanel { LastChildFill = false };
-            DockPanel.SetDock(_main, Avalonia.Controls.Dock.Top);
-            DockPanel.SetDock(_end, Avalonia.Controls.Dock.Bottom);
-            dp.Children.Add(_main);
-            dp.Children.Add(_end);
-            layout = new ScrollViewer { Content = dp, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden };
-            _main.Margin = new Thickness(0, 6); _end.Margin = new Thickness(0, 6);
-        }
-        else
-        {
-            var dp = new DockPanel { LastChildFill = false };
-            DockPanel.SetDock(_main, Avalonia.Controls.Dock.Left);
-            DockPanel.SetDock(_end, Avalonia.Controls.Dock.Right);
-            dp.Children.Add(_main);
-            dp.Children.Add(_end);
-            layout = new ScrollViewer { Content = dp, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
-            _main.Margin = new Thickness(6, 0); _end.Margin = new Thickness(6, 0);
-        }
+        row.Children.Add(_end);
+        Row = row;
+        Control layout = row;
+        if (Island) row.Margin = Vertical ? new Thickness(0, 2) : new Thickness(2, 0);
         ContextMenu = BuildContextMenu();
         _islandLayout = layout;
         if (!(Island && AppHost.Settings.IslandMinimized)) _squareGrid = _squareMax = null;
@@ -338,7 +378,7 @@ public sealed partial class BarWindow : Window
         var s = AppHost.Settings;
         var enabled = _items.Keys.Select(k => k.Id).Where(s.EnabledSills.Contains).OrderBy(s.EnabledSills.IndexOf).ToList();
         var live = Sills.Where(x => enabled.Contains(x.Id) && SafeLive(x)).Select(x => x.Id).ToHashSet();
-        var plan = SmartLayout.Arrange(enabled, s.PinnedSills, AppHost.Activity.Active(), live, s.MaxActiveTools);
+        var plan = SmartLayout.Arrange(enabled, s.EnabledSills.Where(s.IsKept).ToList(), AppHost.Activity.Active(), live, s.MaxActiveTools);
         var want = plan.Active.ToList();
         var popupOpen = OpenFlyout != null;
         if (popupOpen)
@@ -386,6 +426,9 @@ public sealed partial class BarWindow : Window
 
     static bool SafeLive(Sill s) { try { return s.IsLive; } catch { return false; } }
 
+    /// <summary>The bar's row of profile space, spaces and More (for tests).</summary>
+    public BarRowPanel? Row { get; private set; }
+
     Control? Container(string id) => Sills.FirstOrDefault(x => x.Id == id) is { } sill && _items.TryGetValue(sill, out var it) ? it.Container : null;
 
     void UpdateDivider() => _divider.IsVisible = Smart && _activeHost.Children.Count > 0;
@@ -393,13 +436,34 @@ public sealed partial class BarWindow : Window
     Control CreateItem(Sill sill, bool timerLine = false)
     {
         var text = Vertical ? null : new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontSize = 12, Margin = new Thickness(4, 0, 0, 0) };
-        var content = new StackPanel { Orientation = Orientation.Horizontal };
-        content.Children.Add(U.Icon(sill.Icon, IconSize));
-        if (text != null) content.Children.Add(text);
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        row.Children.Add(U.Icon(sill.Icon, IconSize));
+        if (text != null) row.Children.Add(text);
+        // UI1: a short accent line under the tool whose panel is open; a small dot while the tool is running
+        var indicator = new Border
+        {
+            Height = Vertical ? 14 : 3, Width = Vertical ? 3 : 14, CornerRadius = new CornerRadius(2), Opacity = 0,
+            HorizontalAlignment = Vertical ? HorizontalAlignment.Left : HorizontalAlignment.Center,
+            VerticalAlignment = Vertical ? VerticalAlignment.Center : VerticalAlignment.Bottom,
+            Margin = Vertical ? new Thickness(-6, 0, 0, 0) : new Thickness(0, 0, 0, -4), IsHitTestVisible = false,
+        };
+        if (AppHost.Settings.Animations)
+            indicator.Transitions = new Avalonia.Animation.Transitions
+            {
+                new Avalonia.Animation.DoubleTransition { Property = OpacityProperty, Duration = TimeSpan.FromMilliseconds(160) },
+                new Avalonia.Animation.DoubleTransition { Property = WidthProperty, Duration = TimeSpan.FromMilliseconds(200), Easing = new Avalonia.Animation.Easings.CubicEaseOut() },
+                new Avalonia.Animation.DoubleTransition { Property = HeightProperty, Duration = TimeSpan.FromMilliseconds(200), Easing = new Avalonia.Animation.Easings.CubicEaseOut() },
+            };
+        _indicators[sill.Id] = indicator;
+        var content = new Grid { Children = { row, indicator } };
         var button = new Button { Classes = { "bar" }, Content = content, Tag = sill.Id, Padding = ItemPadding };
         ToolTip.SetTip(button, sill.Title);
         Avalonia.Automation.AutomationProperties.SetName(button, sill.Title);
-        button.Click += (_, _) => ShowPanel(sill, button);
+        button.Click += (_, _) =>
+        {
+            if (OpenFlyout is { IsOpen: true } open && open.ToolId == sill.Id) { open.Hide(); return; }   // second click closes
+            ShowPanel(sill, button);
+        };
 
         button.ContextMenu = ToolMenu(sill);
 
@@ -440,15 +504,54 @@ public sealed partial class BarWindow : Window
 
     static IBrush Accent => new SolidColorBrush(Win11.Accent);
 
+    readonly Dictionary<string, Border> _indicators = new();
+    string? _openTool;
+
+    /// <summary>Marks the tool whose panel is open (accent tint + line) and running tools (small dot).</summary>
+    void SetOpenIndicator(string? id)
+    {
+        _openTool = string.IsNullOrEmpty(id) ? null : id;
+        UpdateIndicators();
+    }
+
+    void UpdateIndicators()
+    {
+        foreach (var (sill, item) in _items)
+        {
+            var open = sill.Id == _openTool;
+            item.Button.Classes.Set("open", open);
+            if (!_indicators.TryGetValue(sill.Id, out var ind)) continue;
+            var running = !open && SafeLive(sill);
+            var len = open ? 14 : 5;
+            if (Vertical) { ind.Height = len; ind.Width = 3; } else { ind.Width = len; ind.Height = 3; }
+            ind.Opacity = open ? 1 : running ? 0.55 : 0;
+            ind.Res(Border.BackgroundProperty, open ? "LedgeAccent" : "LedgeText2");
+        }
+    }
+
     ContextMenu ToolMenu(Sill sill)
     {
         MenuItem Item(string header, Action a) { var m = new MenuItem { Header = header }; m.Click += (_, _) => U.Safe(a); return m; }
-        var kept = AppHost.Settings.PinnedSills.Contains(sill.Id);
+        var st = AppHost.Settings;
+        var kept = st.IsKept(sill.Id);
+        var profile = st.CurrentProfile;
         var menu = new ContextMenu();
         menu.Items.Add(Item("Open " + sill.Title, () => ShowPanel(sill.Id)));
         var on = AppHost.Settings.EnabledSills.Contains(sill.Id);
         if (!on) menu.Items.Add(Item("Turn on this tool", () => SetToolEnabled(sill.Id, true)));
-        else if (Smart) menu.Items.Add(Item(kept ? "Don't keep on the bar" : "Keep on the bar", () => TogglePinned(sill.Id)));
+        else if (profile.Spaces.Count > 0)
+        {
+            // which space of this profile the tool is in; one tool per profile moves it, otherwise it's added
+            var spaces = new MenuItem { Header = kept ? "Space" : "Add to a space" };
+            foreach (var sp in profile.Spaces)
+            {
+                var target = sp;
+                var inIt = sp.Items.Contains(sill.Id);
+                spaces.Items.Add(Item((inIt ? "✓ " : "") + sp.Name, () => PutInSpace(sill.Id, target, !inIt)));
+            }
+            menu.Items.Add(spaces);
+            if (kept) menu.Items.Add(Item(Smart ? "Take off the bar (back to All tools)" : "Take off the bar", () => TogglePinned(sill.Id)));
+        }
         if (on) menu.Items.Add(Item("Turn off this tool", () => SetToolEnabled(sill.Id, false)));
         menu.Items.Add(Item("Settings…", () => SettingsWindow.ShowPage(SettingsPageFor(sill.Id))));
         menu.Items.Add(new Separator());
@@ -466,25 +569,47 @@ public sealed partial class BarWindow : Window
             var before = LedgeSettings.AllSills.Take(pos).LastOrDefault(s.EnabledSills.Contains);
             s.EnabledSills.Insert(before == null ? 0 : s.EnabledSills.IndexOf(before) + 1, id);
             if (!s.PinnedSills.Contains(id)) s.PinnedSills.Add(id);
+            if (!s.IsKept(id) && s.CurrentProfile.MainSpace is { } main) main.Items.Add(id);
         }
         else if (!on) s.EnabledSills.Remove(id);
         AppHost.SaveSettings();
         Toast.Show(on ? "Tool turned on and kept on the bar" : "Tool turned off. Turn it back on from All tools or Settings › Personalization", seconds: 3);
     }
 
+    /// <summary>Keeps a tool on the bar (in the profile's main space) or takes it off every space of the profile.</summary>
     public static void TogglePinned(string id)
     {
-        var p = AppHost.Settings.PinnedSills;
-        if (!p.Remove(id)) p.Add(id);
+        var p = AppHost.Settings.CurrentProfile;
+        if (p.SpaceOf(id) != null)
+        {
+            foreach (var sp in p.Spaces) sp.Items.Remove(id);
+            AppHost.SaveSettings();
+            Toast.Show(Smart ? "Moved to All tools. It comes to the front while you use it." : "Taken off the bar. Open it from All tools.", seconds: 2);
+        }
+        else if (p.MainSpace is { } main) PutInSpace(id, main, true);
+    }
+
+    /// <summary>Puts a tool in a space of the active profile (or takes it out). With "one tool per profile" it leaves its other space.</summary>
+    public static void PutInSpace(string id, BarSpaceDef space, bool add)
+    {
+        var st = AppHost.Settings;
+        if (add)
+        {
+            if (st.OneToolPerProfile) foreach (var sp in st.CurrentProfile.Spaces) sp.Items.Remove(id);
+            if (!space.Items.Contains(id)) space.Items.Add(id);
+            if (!st.EnabledSills.Contains(id)) st.EnabledSills.Add(id);
+        }
+        else space.Items.Remove(id);
         AppHost.SaveSettings();
-        Toast.Show(p.Contains(id) ? "Kept on the bar" : "Moved to All tools. It comes to the front while you use it.", seconds: 2);
+        Toast.Show(add ? $"In the space {space.Name}" : $"Taken out of {space.Name}", seconds: 2);
     }
 
     public static string SettingsPageFor(string id) => id switch
     {
         "clipboard" => "clipboard", "deck" => "deck", "selection" => "selection", "text" => "ai", "units" => "currency",
         "media" => "media", "reminder" => "reminders", "pomodoro" => "focus", "calendar" => "clock", "perf" => "perf",
-        "awake" => "awake", "ruler" => "ruler", "screenshot" => "screenshot", "ocr" => "ocr", "record" => "record",
+        "awake" => "awake", "ruler" => "ruler", "screenshot" => "screenshot", "ocr" => "ocr", "record" => "record", "currency" => "currency",
+        _ when id.StartsWith("ext:") => "extensions",
         _ => "personalization",
     };
 
@@ -507,6 +632,7 @@ public sealed partial class BarWindow : Window
             catch (Exception ex) { Log.Error("refresh " + sill.Id, ex); }
         }
         try { ArrangeActive(); } catch (Exception ex) { Log.Error("arrange", ex); }
+        try { UpdateIndicators(); } catch (Exception ex) { Log.Error("indicators", ex); }
     }
 
     PlacementMode Placement => Island ? IslandPlacement() : AppHost.Settings.Edge switch
@@ -533,6 +659,8 @@ public sealed partial class BarWindow : Window
     public Control ShowPanel(Sill sill, Control anchor)
     {
         OpenFlyout?.Hide();
+        if (!anchor.IsAttachedToVisualTree())   // a rebuild that waited for the old popup has replaced the buttons
+            anchor = _items.TryGetValue(sill, out var it) && it.Button.IsAttachedToVisualTree() ? it.Button : _main;
         Control panel;
         try { panel = sill.CreatePanel(); }
         catch (Exception ex) { Log.Error("panel " + sill.Id, ex); panel = U.Text("This panel failed to open: " + ex.Message); }
@@ -543,22 +671,25 @@ public sealed partial class BarWindow : Window
         var host = new Border
         {
             Width = w,
-            Padding = new Thickness(2),
             Child = U.Col(8, PanelHeader(sill), U.Scroll(panel, h)),
         };
-        Motion.In(host, 0, Placement == PlacementMode.Bottom ? -8 : 8);
-        var flyout = new LedgeFlyout { Content = host, Placement = Placement, ShowMode = FlyoutShowMode.Standard };
-        flyout.Opened += (_, _) =>
-        {
-            if ((AppHost.Settings.ProtectFromCapture || (sill.SensitivePanel && AppHost.Settings.ExcludeFromScreenCapture)) && TopLevel.GetTopLevel(host) is { } tl)
-                AppHost.Platform.ExcludeFromCapture(tl, true);
-            Dispatcher.UIThread.Post(() => AvoidSidePanel(flyout, host), DispatcherPriority.Background);
-        };
-        flyout.Closed += (_, _) => { if (OpenFlyout == flyout) { OpenFlyout = null; OpenPanel = null; ArrangeActive(); } };
-        OpenFlyout = flyout;
-        OpenPanel = host;
-        flyout.ShowAt(anchor);
+        OpenToolPanel(host, anchor, sill.Id, sill.SensitivePanel && AppHost.Settings.ExcludeFromScreenCapture);
         return host;
+    }
+
+    /// <summary>Opens <paramref name="host"/> as the tool panel next to <paramref name="anchor"/>.</summary>
+    void OpenToolPanel(Control host, Control anchor, string toolId, bool sensitive)
+    {
+        var panel = new ToolPanel(host, anchor, Placement, toolId);
+        panel.Opened += (_, _) =>
+        {
+            if (AppHost.Settings.ProtectFromCapture || sensitive) { try { AppHost.Platform.ExcludeFromCapture(panel, true); } catch (Exception ex) { Log.Error("panel capture", ex); } }
+        };
+        panel.Dismissed += () => { if (OpenFlyout == panel) OnFlyoutClosed(); };
+        OpenFlyout = panel;
+        OpenPanel = host;
+        SetOpenIndicator(toolId);
+        panel.Show();
     }
 
     /// <summary>The popup's rectangle on screen in physical pixels (null when it isn't shown).</summary>
@@ -568,20 +699,6 @@ public sealed partial class BarWindow : Window
         var p = host.PointToScreen(new Point(0, 0));
         var sc = tl.RenderScaling;
         return new PixelRect(p.X, p.Y, (int)Math.Round(host.Bounds.Width * sc), (int)Math.Round(host.Bounds.Height * sc));
-    }
-
-    /// <summary>"Reserve Screen Window": a pop-up that would open over the Maximum view's strip moves beside it instead.</summary>
-    public static void AvoidSidePanel(Flyout flyout, Control host, int attempt = 0)
-    {
-        if (!AppHost.Settings.ExpandedReserve || SidePanelWindow.ReservedRect is not { } r || ScreenRectOf(host) is not { } p) return;
-        if (p.Right <= r.X || p.X >= r.Right) return;
-        var sc = TopLevel.GetTopLevel(host)!.RenderScaling;
-        var gap = (int)Math.Round(6 * sc);
-        double dx = AppHost.Settings.ExpandedSide != "Left" ? -(p.Right - r.X + gap) : r.Right - p.X + gap;
-        flyout.HorizontalOffset += dx / sc;
-        if (flyout is LedgeFlyout lf) lf.Inner.HorizontalOffset = flyout.HorizontalOffset; // moves the open popup
-        // the popup may be nudged by screen-edge constraints: check again once it has moved
-        if (attempt < 3) Dispatcher.UIThread.Post(() => AvoidSidePanel(flyout, host, attempt + 1), DispatcherPriority.Background);
     }
 
     /// <summary>Popup size from the screen: wider on big screens, never taller than ~70% of the work area.</summary>
@@ -639,6 +756,7 @@ public sealed partial class BarWindow : Window
             {
                 Item("What's new", () => SettingsWindow.ShowPage("about")),
                 Item("All tools…", () => ShowAllTools(_main)),
+                ProfilesMenuItem(),
                 Item("Settings…", SettingsWindow.ShowSingle),
                 dock,
                 IslandMenu(),
@@ -656,8 +774,3 @@ public sealed partial class BarWindow : Window
     }
 }
 
-/// <summary>A Flyout whose popup can be moved while it's open (used to keep pop-ups beside a reserved Maximum view).</summary>
-public sealed class LedgeFlyout : Flyout
-{
-    public Popup Inner => Popup;
-}

@@ -1,0 +1,21 @@
+{
+  "id": "ledge.meetings",
+  "name": "Upcoming meetings",
+  "version": "1.0.0",
+  "publisher": "Ledge",
+  "description": "Upcoming meetings with Join buttons",
+  "assembly": "Ledge.Tool.Meetings.dll",
+  "sdk": "1.0",
+  "kind": "tool",
+  "sills": [
+    "Ledge.App.Ui.MeetingsSill"
+  ],
+  "preinstalled": false,
+  "tools": [
+    {
+      "id": "meetings",
+      "title": "Upcoming meetings",
+      "icon": "CalendarClock"
+    }
+  ]
+}

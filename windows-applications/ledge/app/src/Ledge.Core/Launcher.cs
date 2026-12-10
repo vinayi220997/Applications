@@ -283,3 +283,90 @@ public sealed class LauncherStore
 
     public void Save() { JsonStore.Save(_path, _data); Changed?.Invoke(); }
 }
+
+/// <summary>What's wrong with a Launcher item that can't be opened (2.9.0_UI1), shown in Ledge's own "can't open" window.</summary>
+public sealed record MissingItem(string Headline, string Reason, string LookedFor, IReadOnlyList<string> Nearby);
+
+/// <summary>
+/// Checks Launcher items before they open (2.9.0_UI1). Only full paths are checked: a bare name ("notepad.exe"), a shell
+/// or settings link or a web address can't be checked here and is left to Windows.
+/// </summary>
+public static class LaunchHealth
+{
+    /// <summary>Swappable for tests.</summary>
+    public static Func<string, bool> FileExists = File.Exists;
+    public static Func<string, bool> DirExists = Directory.Exists;
+
+    static bool Checkable(string target) =>
+        target.Length > 2 && Path.IsPathRooted(target) && !target.Contains("://") && !target.StartsWith("shell:", StringComparison.OrdinalIgnoreCase);
+
+    static readonly string[] InstallFolders = { @"\Program Files", @"\Program Files (x86)", @"\AppData\Local\Programs", @"\WindowsApps", "/opt/", "/usr/" };
+
+    public static bool IsMissing(LaunchItem i) => Check(i) != null;
+
+    public static MissingItem? Check(LaunchItem i)
+    {
+        if (i.Kind is LaunchKind.Url or LaunchKind.Tool) return null;
+        var t = i.Target.Trim().Trim('"');
+        if (!Checkable(t)) return null;
+        var isFolder = i.Kind == LaunchKind.Folder;
+        if (isFolder ? DirExists(t) : FileExists(t)) return null;
+        return Explain(i, t, null);
+    }
+
+    /// <summary>The explanation for an item: missing, or (with <paramref name="error"/>) one that Windows refused to open.</summary>
+    public static MissingItem Explain(LaunchItem i, string target, string? error)
+    {
+        var name = string.IsNullOrWhiteSpace(i.Name) ? Path.GetFileName(target.TrimEnd('\\', '/')) : i.Name;
+        var what = i.Kind switch { LaunchKind.App => "app", LaunchKind.Folder => "folder", LaunchKind.File => "file", LaunchKind.Url => "link", _ => "item" };
+        if (error != null)
+            return new MissingItem($"{name} didn't open", $"Windows couldn't open this {what}: {error.TrimEnd('.')}. It may need another program, more rights (try Run as administrator), or the right start settings.", target, Array.Empty<string>());
+        var root = SafeRoot(target);
+        var parent = SafeParent(target);
+        string reason;
+        if (root.Length > 0 && !DirExists(root))
+            reason = $"The drive {root.TrimEnd('\\', '/')} isn't connected. It may be a USB stick, an external disk or a network drive: connect it and try again.";
+        else if (parent.Length > 0 && !DirExists(parent))
+            reason = InstallFolders.Any(f => target.Contains(f, StringComparison.OrdinalIgnoreCase))
+                ? $"{name} was probably uninstalled, or an update moved it to a new folder."
+                : $"The folder it was in ({Path.GetFileName(parent.TrimEnd('\\', '/'))}) was moved, renamed or deleted.";
+        else
+            reason = i.Kind switch
+            {
+                LaunchKind.App when target.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) => $"The shortcut to {name} was removed. That usually happens when the app is uninstalled or updated.",
+                LaunchKind.App => $"{name} isn't in its folder any more. It may have been uninstalled, or updated under a new name.",
+                LaunchKind.Folder => "The folder was moved, renamed or deleted.",
+                _ => "The file was moved, renamed or deleted.",
+            };
+        return new MissingItem($"Can't find {name}", reason, target, Nearby(i, target, parent));
+    }
+
+    /// <summary>Up to three things in the same folder that look like the missing one (same type, similar name).</summary>
+    static IReadOnlyList<string> Nearby(LaunchItem i, string target, string parent)
+    {
+        try
+        {
+            if (parent.Length == 0 || !DirExists(parent)) return Array.Empty<string>();
+            var stem = Path.GetFileNameWithoutExtension(target.TrimEnd('\\', '/'));
+            var key = new string(stem.Where(char.IsLetter).Take(4).ToArray());
+            if (key.Length < 3) return Array.Empty<string>();
+            var ext = Path.GetExtension(target);
+            IEnumerable<string> all = i.Kind == LaunchKind.Folder ? Directory.EnumerateDirectories(parent) : Directory.EnumerateFiles(parent, "*" + ext);
+            return all.Where(p => Path.GetFileName(p).StartsWith(key, StringComparison.OrdinalIgnoreCase)).Take(3).ToList();
+        }
+        catch { return Array.Empty<string>(); }
+    }
+
+    static string SafeRoot(string p) { try { return Path.GetPathRoot(p) ?? ""; } catch { return ""; } }
+    static string SafeParent(string p) { try { return Path.GetDirectoryName(p.TrimEnd('\\', '/')) ?? ""; } catch { return ""; } }
+
+    /// <summary>Points an item at a new place; keeps its name unless it was only the old file's name.</summary>
+    public static void Relink(LaunchItem i, string newTarget)
+    {
+        var fresh = LaunchItem.FromTarget(newTarget);
+        var oldStem = Path.GetFileNameWithoutExtension(i.Target.TrimEnd('\\', '/'));
+        if (string.IsNullOrWhiteSpace(i.Name) || string.Equals(i.Name, oldStem, StringComparison.OrdinalIgnoreCase)) i.Name = fresh.Name;
+        i.Target = fresh.Target;
+        if (i.Kind != LaunchKind.Tool) i.Kind = fresh.Kind;
+    }
+}

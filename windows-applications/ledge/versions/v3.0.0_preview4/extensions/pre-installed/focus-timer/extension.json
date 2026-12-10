@@ -1,0 +1,21 @@
+{
+  "id": "ledge.focustimer",
+  "name": "Focus timer",
+  "version": "1.0.0",
+  "publisher": "Ledge",
+  "description": "Focus timer with short and long breaks",
+  "assembly": "Ledge.Tool.FocusTimer.dll",
+  "sdk": "1.0",
+  "kind": "tool",
+  "sills": [
+    "Ledge.App.Ui.PomodoroSill"
+  ],
+  "preinstalled": true,
+  "tools": [
+    {
+      "id": "pomodoro",
+      "title": "Focus timer",
+      "icon": "TimerOutline"
+    }
+  ]
+}

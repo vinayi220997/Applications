@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Ledge Downloads",
+  "version": "1.0.0",
+  "description": "Shows your downloads in Ledge's Downloads tool, where you can pause, resume, cancel, retry and open them.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsa8dboM1mDZa2hgUNXU6dPkTEUX9BkMYMpAvHJIrIdZxy+YZ3Sv5NvwTrB3K4U0D6JNpg2435nPob3R05gW9bYyxiJclpP5nhMaOwToP7cvW0RaaHaTCjg52A7CgpKsym9cgLHHitry2iFxZ9/hUAzMeVhjQAuFv+vVcA+gIc8mw9i2ddLsD8F5+XyCPxqGHzPrIcBUfdKU2uelEUCyh6EC2Ty8B6bTVwAEHQldcClB32MAk8ngvclvAmd6LoGwTpxQ0yUh9taorAeYajNMF8ti0cqy0QVPP9y4OJgtqG1lk5BqNDRyNYwSby5RVHJcnbXN7rZJi1Xx2SFkqZtu69QIDAQAB",
+  "permissions": ["downloads", "nativeMessaging", "alarms", "storage"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_popup": "popup.html", "default_title": "Ledge Downloads" },
+  "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "minimum_chrome_version": "110"
+}

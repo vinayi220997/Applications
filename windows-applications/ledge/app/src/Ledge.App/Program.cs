@@ -9,6 +9,10 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        // started by Chrome or Edge as a native messaging host: pass messages to the running Ledge and nothing else
+        if (args.Length > 0 && args[0].StartsWith("chrome-extension://", StringComparison.OrdinalIgnoreCase))
+            return Extensions.BrowserBridge.RunHost(args[0]);
+
         var dataIdx = Array.IndexOf(args, "--data");
         if (dataIdx >= 0 && dataIdx + 1 < args.Length) Environment.SetEnvironmentVariable("LEDGE_DATA_DIR", args[dataIdx + 1]);
 
@@ -18,6 +22,19 @@ internal static class Program
             var outDir = testIdx + 1 < args.Length && !args[testIdx + 1].StartsWith("--") ? args[testIdx + 1] : Path.Combine(Path.GetTempPath(), "ledge-selftest");
             Environment.SetEnvironmentVariable("LEDGE_DATA_DIR", Path.Combine(outDir, "data"));
         }
+
+        // started by "Restart Ledge": wait for the old copy to close first
+        var waitIdx = Array.IndexOf(args, "--wait-for");
+        if (waitIdx >= 0 && waitIdx + 1 < args.Length && int.TryParse(args[waitIdx + 1], out var oldPid))
+            try { System.Diagnostics.Process.GetProcessById(oldPid).WaitForExit(20000); } catch { }
+
+        // a restore chosen in Settings › Backup is applied now, before anything reads the data folder
+        try
+        {
+            var aside = Core.LedgeBackup.ApplyPendingRestore(Core.AppPaths.DataDir);
+            if (aside != null) Environment.SetEnvironmentVariable("LEDGE_RESTORED_FROM", aside);
+        }
+        catch (Exception ex) { Log.Error("apply restore", ex); }
 
         if (args.Contains("--version")) { Console.WriteLine(AppHost.Version); return 0; }
 

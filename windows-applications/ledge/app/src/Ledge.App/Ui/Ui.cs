@@ -14,11 +14,11 @@ namespace Ledge.App.Ui;
 /// <summary>Small helpers so panels can be written compactly in C#.</summary>
 public static class U
 {
-    public static MaterialIcon Icon(MaterialIconKind kind, double size = 18) => new() { Kind = kind, Width = size, Height = size };
+    public static MaterialIcon Icon(MaterialIconKind kind, double size = 18, bool filled = false) => Icons.Of(kind, size, filled);
 
     public static Button IconButton(MaterialIconKind kind, string tip, Action onClick, double size = 18)
     {
-        var b = new Button { Content = Icon(kind, size), Padding = new Thickness(6), Background = Brushes.Transparent, BorderThickness = new Thickness(0) };
+        var b = new Button { Content = Icon(kind, size), Classes = { "icon" } };
         ToolTip.SetTip(b, tip);
         Avalonia.Automation.AutomationProperties.SetName(b, tip);
         b.Click += (_, _) => Safe(onClick);
@@ -48,6 +48,12 @@ public static class U
         return b;
     }
 
+    public static async Task SafeAsync(Func<Task> a)
+    {
+        try { await a(); }
+        catch (Exception ex) { Toast.Show(ex.Message, error: true); Log.Error("ui action", ex); }
+    }
+
     public static void Safe(Action a)
     {
         try { a(); }
@@ -56,7 +62,7 @@ public static class U
 
     public static StackPanel Row(double spacing, params Control[] children)
     {
-        var p = new StackPanel { Orientation = Orientation.Horizontal, Spacing = spacing };
+        var p = new HRow { Spacing = spacing };
         p.Children.AddRange(children);
         return p;
     }
@@ -75,15 +81,15 @@ public static class U
         return p;
     }
 
-    public static TextBlock Title(string text) => new() { Text = text, FontSize = 16, FontWeight = FontWeight.SemiBold };
-    public static TextBlock Text(string text, double size = 13) => new() { Text = text, FontSize = size, TextWrapping = TextWrapping.Wrap };
-    public static TextBlock Caption(string text) => new() { Text = text, FontSize = 12, Opacity = 0.7, TextWrapping = TextWrapping.Wrap };
+    public static TextBlock Title(string text) => new() { Text = text, FontSize = Ty.Subtitle, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap };
+    public static TextBlock Text(string text, double size = 13) => new() { Text = text, FontSize = size == 13 ? Ty.Body : Ty.X(size), TextWrapping = TextWrapping.Wrap };
+    public static TextBlock Caption(string text) => new() { Text = text, FontSize = Ty.Caption, TextWrapping = TextWrapping.Wrap, Classes = { "secondary" } };
 
     public static TextBox Input(string watermark, string text = "", bool multiline = false, double height = 0)
     {
         var t = new TextBox { Watermark = watermark, Text = text, AcceptsReturn = multiline, TextWrapping = multiline ? TextWrapping.Wrap : TextWrapping.NoWrap };
         if (height > 0) t.Height = height;
-        if (multiline) { t.FontFamily = new FontFamily("Cascadia Mono, Consolas, monospace"); t.FontSize = 12; }
+        if (multiline) { t.FontFamily = new FontFamily("Cascadia Mono, Consolas, monospace"); t.FontSize = Ty.X(12); }
         return t;
     }
 
@@ -100,8 +106,7 @@ public static class U
     public static Border Card(Control child) => new()
     {
         Child = child,
-        Padding = new Thickness(10),
-        CornerRadius = new CornerRadius(8),
+        Padding = new Thickness(12, 10),
         Classes = { "card" },
     };
 
@@ -139,19 +144,24 @@ public static class U
         return control;
     }
 
-    public static ScrollViewer Scroll(Control c, double maxHeight) => new() { Content = c, MaxHeight = maxHeight, Padding = new Thickness(0, 0, 14, 8), HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+    // The room for the scroll bar and the bottom gap is a Border around the content, not ScrollViewer.Padding: Avalonia leaves
+    // ScrollViewer.Padding out of the scroll extent, so content arranged 8 px shorter than it needs and its last line was cut (2.9.0_UI1).
+    public static ScrollViewer Scroll(Control c, double maxHeight) => new() { Content = new Border { Child = c, Padding = new Thickness(0, 0, 14, 8) }, MaxHeight = maxHeight, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
 
-    public static Control Separator() => new Border { Height = 1, Background = new SolidColorBrush(Color.FromArgb(0x30, 0x80, 0x80, 0x80)), Margin = new Thickness(0, 4) };
+    public static Control Separator() => new Border { Height = 1, Margin = new Thickness(0, 6) }.Also(b => b.Res(Border.BackgroundProperty, "LedgeStroke"));
 }
 
-/// <summary>Short, non-blocking notification near the bottom-right of the primary screen.</summary>
+/// <summary>Short, non-blocking notification near the bottom-right of the primary screen: a raised card with a coloured
+/// icon that slides up and fades in, and fades out again (2.9.0_UI1). An optional action button (e.g. Undo).</summary>
 public static class Toast
 {
     static Window? _win;
     static DispatcherTimer? _timer;
     public static string? LastMessage { get; private set; }
 
-    public static void Show(string message, bool error = false, int seconds = 3)
+    public static void Show(string message, bool error = false, int seconds = 3) => Show(message, error, seconds, null, null);
+
+    public static void Show(string message, bool error, int seconds, string? actionText, Action? action)
     {
         LastMessage = message;
         if (!error && AppHost.Settings is { ShowNotifications: false }) return;   // Settings › General › Notifications
@@ -159,9 +169,25 @@ public static class Toast
         {
             try
             {
-                _win?.Close();
-                var text = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, MaxWidth = 340, Foreground = Brushes.White, FontSize = 13 };
-                _win = new Window
+                var old = _win; _win = null;
+                if (old != null) { try { old.Close(); } catch { } }
+                var text = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, MaxWidth = 320, FontSize = Ty.Body, VerticalAlignment = VerticalAlignment.Center };
+                text.Res(TextBlock.ForegroundProperty, "LedgeText");
+                var icon = U.Icon(error ? MaterialIconKind.AlertCircleOutline : MaterialIconKind.CheckCircleOutline, 20, filled: true);
+                icon.Res(Avalonia.Controls.Primitives.TemplatedControl.ForegroundProperty, error ? "LedgeDanger" : "LedgeAccent");
+                var row = new DockPanel { LastChildFill = true };
+                DockPanel.SetDock(icon, Dock.Left); icon.Margin = new Thickness(0, 0, 10, 0); row.Children.Add(icon);
+                Window? me = null;
+                if (actionText != null && action != null)
+                {
+                    var act = new Button { Content = actionText, Classes = { "tonal" }, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+                    act.Click += (_, _) => { U.Safe(action); me?.Close(); };
+                    DockPanel.SetDock(act, Dock.Right); row.Children.Add(act);
+                }
+                row.Children.Add(text);
+                var card = new Border { Child = row, Padding = new Thickness(14, 11), Margin = new Thickness(16), MinWidth = 220, BorderThickness = new Thickness(1) };
+                card.Res(Border.BackgroundProperty, "LedgeSurface").Res(Border.BorderBrushProperty, "LedgeStroke").Res(Border.CornerRadiusProperty, "LedgeRadiusLarge").Res(Border.BoxShadowProperty, "LedgeShadow");
+                me = _win = new Window
                 {
                     SystemDecorations = SystemDecorations.None,
                     ShowInTaskbar = false,
@@ -171,30 +197,82 @@ public static class Toast
                     SizeToContent = SizeToContent.WidthAndHeight,
                     Background = Brushes.Transparent,
                     TransparencyLevelHint = new[] { WindowTransparencyLevel.Transparent },
-                    Content = new Border
-                    {
-                        Background = new SolidColorBrush(error ? Color.Parse("#E6B3261E") : Color.Parse("#E6202020")),
-                        CornerRadius = new CornerRadius(8),
-                        Padding = new Thickness(14, 10),
-                        Child = U.Row(8, U.Icon(error ? MaterialIconKind.AlertCircleOutline : MaterialIconKind.CheckCircleOutline, 18), text),
-                    },
+                    Content = Motion.In(card, 0, 14),
                 };
-                foreach (var t in _win.GetLogicalDescendants<Material.Icons.Avalonia.MaterialIcon>()) t.Foreground = Brushes.White;
-                _win.Opened += (_, _) =>
+                var w = _win;
+                w.Opened += (_, _) =>
                 {
-                    var screen = _win.Screens.Primary;
+                    var screen = w.Screens.Primary;
                     if (screen == null) return;
                     var wa = screen.WorkingArea;
-                    var size = PixelSize.FromSize(_win.ClientSize, screen.Scaling);
-                    _win.Position = new PixelPoint(wa.Right - size.Width - 24, wa.Bottom - size.Height - 24);
+                    var size = PixelSize.FromSize(w.ClientSize, screen.Scaling);
+                    w.Position = new PixelPoint(wa.Right - size.Width - 8, wa.Bottom - size.Height - 8);
                 };
-                _win.Show();
+                w.Show();
                 _timer?.Stop();
-                _timer = new DispatcherTimer(TimeSpan.FromSeconds(seconds), DispatcherPriority.Normal, (_, _) => { _timer!.Stop(); _win?.Close(); _win = null; });
+                _timer = new DispatcherTimer(TimeSpan.FromSeconds(seconds), DispatcherPriority.Normal, (_, _) =>
+                {
+                    _timer!.Stop();
+                    if (_win != w) return;
+                    _win = null;
+                    Motion.Out(card, () => { try { w.Close(); } catch { } }, 0, 10);
+                });
                 _timer.Start();
             }
             catch (Exception ex) { Log.Error("toast", ex); }
         });
+    }
+}
+
+
+/// <summary>
+/// A horizontal row that keeps text inside the width it is given (2.9.0_UI1). A plain horizontal StackPanel measures its
+/// children with unlimited width, so wrapping text never wraps and runs past the panel's edge or under the next control
+/// (the clipped wallet, notes and alarm texts). Here fixed parts (icons, buttons, switches) are measured first and the
+/// text parts (TextBlocks and vertical stacks) share the width that is left.
+/// </summary>
+public class HRow : StackPanel
+{
+    public HRow()
+    {
+        Orientation = Orientation.Horizontal;
+        // text and icons sit on the row's middle line unless a caller chose otherwise
+        Children.CollectionChanged += (_, e) =>
+        {
+            if (e.NewItems == null) return;
+            foreach (var c in e.NewItems.OfType<Control>())
+                if (c.VerticalAlignment == VerticalAlignment.Stretch && (c is TextBlock || c.GetType().Name == "MaterialIcon")) c.VerticalAlignment = VerticalAlignment.Center;
+        };
+    }
+
+    static bool Flexible(Control c) => c is TextBlock || (c is StackPanel { Orientation: Orientation.Vertical } && c is not HRow);
+
+    protected override Size MeasureOverride(Size available)
+    {
+        if (Orientation != Orientation.Horizontal || double.IsInfinity(available.Width)) return base.MeasureOverride(available);
+        var visible = Children.Where(c => c.IsVisible).ToList();
+        double used = 0, h = 0;
+        var flex = new List<Control>();
+        foreach (var c in visible)
+        {
+            if (Flexible(c)) { flex.Add(c); continue; }
+            c.Measure(new Size(double.PositiveInfinity, available.Height));
+            used += c.DesiredSize.Width; h = Math.Max(h, c.DesiredSize.Height);
+        }
+        used += Spacing * Math.Max(0, visible.Count - 1);
+        // natural widths first: text that fits keeps its width, the rest shares what is left
+        var left = Math.Max(0, available.Width - used);
+        var natural = flex.Select(f => { f.Measure(new Size(double.PositiveInfinity, available.Height)); return f.DesiredSize.Width; }).ToList();
+        if (natural.Sum() > left && flex.Count > 0)
+        {
+            var share = left / flex.Count;
+            var small = natural.Where(n => n <= share).Sum();
+            var bigCount = natural.Count(n => n > share);
+            var bigShare = bigCount > 0 ? Math.Max(0, (left - small) / bigCount) : share;
+            for (var i = 0; i < flex.Count; i++) flex[i].Measure(new Size(natural[i] <= share ? natural[i] : bigShare, available.Height));
+        }
+        foreach (var f in flex) { used += f.DesiredSize.Width; h = Math.Max(h, f.DesiredSize.Height); }
+        return new Size(Math.Min(used, available.Width), h);
     }
 }
 

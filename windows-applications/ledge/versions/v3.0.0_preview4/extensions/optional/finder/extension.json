@@ -1,0 +1,21 @@
+{
+  "id": "ledge.finder",
+  "name": "Find in text",
+  "version": "1.0.0",
+  "publisher": "Ledge",
+  "description": "Find words in long text",
+  "assembly": "Ledge.Tool.Finder.dll",
+  "sdk": "1.0",
+  "kind": "tool",
+  "sills": [
+    "Ledge.App.Ui.FinderSill"
+  ],
+  "preinstalled": false,
+  "tools": [
+    {
+      "id": "finder",
+      "title": "Find in text",
+      "icon": "TextSearch"
+    }
+  ]
+}

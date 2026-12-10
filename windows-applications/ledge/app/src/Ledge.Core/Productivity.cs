@@ -16,6 +16,17 @@ public sealed class Reminder
     public DateTime Created { get; set; }
     public DateTime Due { get; set; }
     public bool Fired { get; set; }
+    /// <summary>Timer (one countdown, the original kind) or Alarm (on a schedule).</summary>
+    public ReminderKind Kind { get; set; } = ReminderKind.Timer;
+    public ReminderSchedule? Schedule { get; set; }
+    /// <summary>Sound, look and dismiss rules; null = the general reminder settings.</summary>
+    public AlertOptions? Alert { get; set; }
+    public bool Enabled { get; set; } = true;
+    /// <summary>Snoozes and missed re-rings of the current occurrence.</summary>
+    public int Snoozes { get; set; }
+    public int MissedRepeats { get; set; }
+    /// <summary>The scheduled time of the occurrence ringing now (Due moves when snoozed).</summary>
+    public DateTime Occurrence { get; set; }
 
     public IEnumerable<string> Links => Regex.Matches(Text, @"https?://[^\s<>""]+").Select(m => m.Value.TrimEnd('.', ',', ')', ';'));
 }
@@ -34,6 +45,14 @@ public sealed class ReminderService
         _path = path ?? AppPaths.File("reminders.json");
         _clock = clock ?? SystemClock.Instance;
         Reminders = JsonStore.Load<List<Reminder>>(_path);
+        // an alarm that was ringing when Ledge closed (or whose time passed while it was closed) moves on to its next time
+        var changed = false;
+        foreach (var r in Reminders.Where(r => r.Kind == ReminderKind.Alarm && r.Fired).ToList())
+        {
+            if (!Advance(r)) Reminders.Remove(r);
+            changed = true;
+        }
+        if (changed) try { JsonStore.Save(_path, Reminders); } catch { }
     }
 
     public Reminder Add(string text, int minutes)
@@ -70,20 +89,107 @@ public sealed class ReminderService
     public IReadOnlyList<Reminder> CollectDue()
     {
         var now = _clock.Now;
-        var due = Reminders.Where(r => !r.Fired && r.Due <= now).ToList();
+        var due = Reminders.Where(r => !r.Fired && r.Enabled && r.Due <= now).ToList();
         if (due.Count == 0) return due;
         foreach (var r in due) r.Fired = true;
         Save();
         return due;
     }
 
-    public void Dismiss(string id) { Reminders.RemoveAll(r => r.Id == id); Save(); }
+    /// <summary>Done with it: a timer or a one-time alarm goes away, a repeating alarm moves on to its next time.</summary>
+    public void Dismiss(string id)
+    {
+        var r = Reminders.FirstOrDefault(x => x.Id == id);
+        if (r != null && r.Kind == ReminderKind.Alarm && Advance(r)) { Save(); return; }
+        Reminders.RemoveAll(x => x.Id == id); Save();
+    }
 
-    public void Snooze(string id, int minutes = SnoozeMinutes)
+    /// <summary>Removes it whatever kind it is.</summary>
+    public void Delete(string id) { Reminders.RemoveAll(r => r.Id == id); Save(); }
+
+    /// <summary>Rings again in <paramref name="minutes"/>. False when the alarm's snoozes are used up.</summary>
+    public bool Snooze(string id, int minutes = SnoozeMinutes)
+    {
+        var r = Reminders.FirstOrDefault(x => x.Id == id);
+        if (r == null) return false;
+        if (r.Alert is { } a && r.Snoozes >= a.MaxSnoozes) return false;
+        r.Snoozes++;
+        r.Created = _clock.Now; r.Due = _clock.Now.AddMinutes(minutes); r.Fired = false;
+        Save();
+        return true;
+    }
+
+    /// <summary>"Remember me later": comes back after <paramref name="minutes"/> without using a snooze.</summary>
+    public void Later(string id, int minutes)
     {
         var r = Reminders.FirstOrDefault(x => x.Id == id);
         if (r == null) return;
         r.Created = _clock.Now; r.Due = _clock.Now.AddMinutes(minutes); r.Fired = false;
+        Save();
+    }
+
+    /// <summary>Nobody answered: ring again after the snooze length (up to RepeatIfMissed times), then move on.
+    /// Returns true when it will ring again.</summary>
+    public bool Missed(string id)
+    {
+        var r = Reminders.FirstOrDefault(x => x.Id == id);
+        if (r == null) return false;
+        var a = r.Alert ?? new AlertOptions();
+        if (r.MissedRepeats < a.RepeatIfMissed)
+        {
+            r.MissedRepeats++;
+            r.Created = _clock.Now; r.Due = _clock.Now.AddMinutes(a.SnoozeMinutes); r.Fired = false;
+            Save();
+            return true;
+        }
+        if (r.Kind == ReminderKind.Alarm && Advance(r)) { Save(); return false; }
+        Reminders.Remove(r); Save();
+        return false;
+    }
+
+    /// <summary>Moves an alarm to its next scheduled time; false when the schedule is over.</summary>
+    bool Advance(Reminder r)
+    {
+        var from = r.Occurrence > _clock.Now ? r.Occurrence : _clock.Now;
+        var next = r.Schedule?.Next(from);
+        if (next == null) return false;
+        r.Created = _clock.Now; r.Due = next.Value; r.Occurrence = next.Value; r.Fired = false; r.Snoozes = 0; r.MissedRepeats = 0;
+        return true;
+    }
+
+    /// <summary>Adds an alarm on a schedule. Throws with a reason when the schedule can't ring.</summary>
+    public Reminder AddAlarm(string text, ReminderSchedule schedule, AlertOptions? alert = null)
+    {
+        if (string.IsNullOrWhiteSpace(text)) throw new ArgumentException("Give the alarm a name or message.");
+        schedule.Normalize();
+        if (schedule.Problem() is { } p) throw new ArgumentException(p);
+        var next = schedule.Next(_clock.Now) ?? throw new ArgumentException("That schedule has no time left in the future.");
+        alert?.Normalize();
+        var r = new Reminder { Text = text.Trim(), Created = _clock.Now, Due = next, Occurrence = next, Kind = ReminderKind.Alarm, Schedule = schedule, Alert = alert };
+        Reminders.Add(r);
+        Save();
+        return r;
+    }
+
+    /// <summary>Saves an edited alarm and works out its next time again.</summary>
+    public void UpdateAlarm(Reminder r)
+    {
+        if (r.Schedule == null) { Save(); return; }
+        r.Schedule.Normalize();
+        if (r.Schedule.Problem() is { } p) throw new ArgumentException(p);
+        r.Alert?.Normalize();
+        var next = r.Schedule.Next(_clock.Now) ?? throw new ArgumentException("That schedule has no time left in the future.");
+        if (!Reminders.Contains(r)) Reminders.Add(r);
+        r.Created = _clock.Now; r.Due = next; r.Occurrence = next; r.Fired = false; r.Snoozes = 0; r.MissedRepeats = 0;
+        Save();
+    }
+
+    public void SetEnabled(string id, bool on)
+    {
+        var r = Reminders.FirstOrDefault(x => x.Id == id);
+        if (r == null) return;
+        r.Enabled = on;
+        if (on && r.Kind == ReminderKind.Alarm && r.Due <= _clock.Now && r.Schedule?.Next(_clock.Now) is { } n) { r.Due = n; r.Occurrence = n; r.Fired = false; }
         Save();
     }
 

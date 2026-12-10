@@ -8,6 +8,11 @@ After install, Ledge sits on the bottom edge of your screen.
   * Right-click the bar for quick docking and Exit. Ledge also has a tray icon.
   * Drag images onto the bar to resize, convert, compress or combine them into a PDF.
 
+Tools are extensions (since 2.9.0). The normal installer brings Clipboard, Launcher, Screen text,
+Screenshot, Media, Calendar, Reminders and Focus timer; the "full" installer brings every extension.
+Add more in Settings > Extensions > Install from file (.ledgeext or .zip). Packages that came with Ledge
+are in the "extensions" folder next to Ledge.exe.
+
 Your data (settings, clipboard history, launcher groups, reminders) is kept in %APPDATA%\Ledge.
 The log file is %APPDATA%\Ledge\ledge.log.
 

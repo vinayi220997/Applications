@@ -6,15 +6,104 @@ public enum ReminderStyle { FullScreen, Popup }
 public enum BarStyle { Full, Floating }
 public enum Backdrop { Taskbar, Acrylic, Solid }
 public enum DeckStartup { Off, On, RememberLast }
+/// <summary>Where a bar section sits along the bar (Left = top on a vertical bar).</summary>
+public enum SectionPosition { Left, Center, Right }
+/// <summary>Hug: as long as its buttons. Fill: takes the free length of the bar.</summary>
+public enum SectionWidth { Hug, Fill }
+
+/// <summary>Position and width of one of the bar's two sections.</summary>
+public sealed class BarSectionLayout
+{
+    public SectionPosition Position { get; set; } = SectionPosition.Left;
+    public SectionWidth Width { get; set; } = SectionWidth.Hug;
+    public BarSectionLayout Clone() => new() { Position = Position, Width = Width };
+}
+
+/// <summary>2.7 "space" (a named set of tools). Only read to move old settings into profiles.</summary>
+public sealed class BarSpace
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
+    public string Name { get; set; } = "Space";
+    public List<string> Tools { get; set; } = new();
+}
+
+public enum ProfilePicture { Letter, Icon, Image }
+
+/// <summary>A space (2.8): one container on the bar holding tools. Hug = as long as its tools; Fill = takes the free
+/// length of the bar. Align places the tools inside the space (Left/Center/Right; top/middle/bottom on a side bar).</summary>
+public sealed class BarSpaceDef
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
+    public string Name { get; set; } = "Space";
+    public SectionWidth Width { get; set; } = SectionWidth.Hug;
+    public SectionPosition Align { get; set; } = SectionPosition.Left;
+    /// <summary>Tool ids in order, plus <see cref="BarProfile.AllToolsItem"/> for the All tools button and "calendar" for the date.</summary>
+    public List<string> Items { get; set; } = new();
+}
+
+/// <summary>A profile (2.8): its own picture, name and tagline (shown in the profile space) and its own spaces.</summary>
+public sealed class BarProfile
+{
+    public const string AllToolsItem = "alltools";
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
+    public string Name { get; set; } = "Default";
+    public string Tagline { get; set; } = "";
+    public ProfilePicture Picture { get; set; } = ProfilePicture.Letter;
+    /// <summary>Material icon name when Picture is Icon.</summary>
+    public string Icon { get; set; } = "AccountCircle";
+    /// <summary>Picture file (copied into Ledge's data folder) when Picture is Image.</summary>
+    public string ImagePath { get; set; } = "";
+    public string Color { get; set; } = "#2563EB";
+    /// <summary>Show the profile space at the start of the bar (switching still works from the right-click menu).</summary>
+    public bool ShowProfileSpace { get; set; } = true;
+    public List<BarSpaceDef> Spaces { get; set; } = new();
+
+    public IEnumerable<string> AllItems => Spaces.SelectMany(x => x.Items);
+    /// <summary>The space a tool is in, or null.</summary>
+    public BarSpaceDef? SpaceOf(string item) => Spaces.FirstOrDefault(x => x.Items.Contains(item));
+    /// <summary>Where used tools and new tools go: the space with the All tools button, else the first space.</summary>
+    public BarSpaceDef? MainSpace => SpaceOf(AllToolsItem) ?? Spaces.FirstOrDefault();
+
+    /// <summary>The bar as 2.6.0 had it: tools on the left (Fill), date on the right.</summary>
+    public static BarProfile Standard(string name, IEnumerable<string> tools, bool withDate = true, SectionPosition toolsAlign = SectionPosition.Left) => new()
+    {
+        Name = name,
+        Spaces =
+        {
+            new BarSpaceDef { Name = "Tools", Width = SectionWidth.Fill, Align = toolsAlign, Items = new[] { AllToolsItem }.Concat(tools.Where(t => t != "calendar" && t != AllToolsItem)).Distinct().ToList() },
+            new BarSpaceDef { Name = "Date", Width = SectionWidth.Hug, Items = withDate ? new() { "calendar" } : new() },
+        },
+    };
+
+    public BarProfile Clone(string name) => new()
+    {
+        Name = name, Tagline = Tagline, Picture = Picture, Icon = Icon, ImagePath = ImagePath, Color = Color, ShowProfileSpace = ShowProfileSpace,
+        Spaces = Spaces.Select(x => new BarSpaceDef { Name = x.Name, Width = x.Width, Align = x.Align, Items = x.Items.ToList() }).ToList(),
+    };
+
+    /// <summary>The letter shown when Picture is Letter.</summary>
+    public string Letter => string.IsNullOrWhiteSpace(Name) ? "?" : Name.Trim()[..1].ToUpperInvariant();
+}
 
 public sealed class LedgeSettings
 {
-    public static readonly string[] AllSills =
+    public static readonly string[] BuiltInSills =
     {
         "selection", "clipboard", "deck", "launcher", "media", "meeting", "perf", "reminder", "pomodoro",
         "units", "url", "image", "devtools", "text", "color", "browser", "commands", "finder", "files", "meetings", "calendar",
-        "awake", "ruler", "screenshot", "ocr", "record",
+        "awake", "ruler", "screenshot", "ocr", "record", "currency",
     };
+
+    /// <summary>Built-in tools plus the tools of the extensions that are turned on ("ext:publisher.name/tool").</summary>
+    public static string[] AllSills { get; private set; } = BuiltInSills;
+
+    /// <summary>Sets the extension tools that exist now (call before loading settings, and when extensions change).</summary>
+    public static void SetExtensionSills(IEnumerable<string> ids)
+    {
+        // 2.9: Ledge's own tools are extensions too, so only the installed ones exist
+        var set = ids.ToHashSet();
+        AllSills = BuiltInSills.Where(set.Contains).Concat(set.Where(i => i.StartsWith("ext:") && !BuiltInSills.Contains(i))).ToArray();
+    }
 
     public DockEdge Edge { get; set; } = DockEdge.Bottom;
 
@@ -65,6 +154,7 @@ public sealed class LedgeSettings
     public RulerOptions Ruler { get; set; } = new();
     public ScreenshotOptions Screenshot { get; set; } = new();
     public OcrOptions Ocr { get; set; } = new();
+    public CurrencyOptions Currency { get; set; } = new();
     public RecordingOptions Recording { get; set; } = new();
     /// <summary>Show Ledge's own messages (errors are always shown).</summary>
     public bool ShowNotifications { get; set; } = true;
@@ -86,6 +176,35 @@ public sealed class LedgeSettings
     public Backdrop Backdrop { get; set; } = Backdrop.Taskbar;
     /// <summary>Center the tools on the bar instead of starting at the left/top.</summary>
     public bool CenterTools { get; set; } = false;
+    /// <summary>2.7 settings, read once to make profiles.</summary>
+    public BarSectionLayout? ToolsSection { get; set; }
+    public BarSectionLayout? InfoSection { get; set; }
+    public List<BarSpace>? Spaces { get; set; }
+    public string? ActiveSpace { get; set; }
+    public int SectionsVersion { get; set; } = 1;
+
+    /// <summary>Profiles (2.8): each has its own spaces. The bar shows the active one.</summary>
+    public List<BarProfile> Profiles { get; set; } = new();
+    public string ActiveProfile { get; set; } = "";
+    /// <summary>Where the row of spaces sits on the bar when the spaces don't fill it.</summary>
+    public SectionPosition PanelPosition { get; set; } = SectionPosition.Left;
+    /// <summary>A tool can be in only one space of a profile.</summary>
+    public bool OneToolPerProfile { get; set; } = true;
+    /// <summary>1 = profiles exist (older settings moved into them once).</summary>
+    public int ProfilesVersion { get; set; } = 1;
+
+    /// <summary>The profile the bar shows.</summary>
+    public BarProfile CurrentProfile
+    {
+        get
+        {
+            if (Profiles.Count == 0) Profiles.Add(BarProfile.Standard("Default", EnabledSills.Where(PinnedSills.Contains)));
+            return Profiles.FirstOrDefault(x => x.Id == ActiveProfile) ?? Profiles[0];
+        }
+    }
+    /// <summary>The tool is in one of the active profile's spaces (it stays on the bar).</summary>
+    public bool IsKept(string id) => CurrentProfile.AllItems.Contains(id);
+
     /// <summary>The grid button at the start of the bar (opens every tool; Win+Ctrl+number targets).</summary>
     public bool ShowToolsButton { get; set; } = true;
     /// <summary>The "…" button at the end; when hidden, right-click an empty spot on the bar.</summary>
@@ -116,6 +235,18 @@ public sealed class LedgeSettings
     public ThemeMode Theme { get; set; } = ThemeMode.System;
     /// <summary>Accent colour as #RRGGBB; empty follows the Windows accent colour (2.6.0_UI1).</summary>
     public string AccentColor { get; set; } = "";
+
+    // ---------------------------------------------------------------- Appearance (2.9.0_UI1)
+    /// <summary>Colour theme preset: Windows, Midnight, Graphite, Ocean, Sunset, Rose, Forest, HighContrast.</summary>
+    public string ThemePreset { get; set; } = "Windows";
+    /// <summary>Compact density: tighter spacing and smaller controls.</summary>
+    public bool CompactDensity { get; set; }
+    /// <summary>Corner roundness of cards and buttons: Square, Rounded or Round.</summary>
+    public string Corners { get; set; } = "Rounded";
+    /// <summary>Text size in percent (90–125).</summary>
+    public int TextScale { get; set; } = 100;
+    /// <summary>Close a tool panel when clicking outside it (off: panels close only with ✕, the tool's button or Esc).</summary>
+    public bool PanelsCloseOnOutsideClick { get; set; }
 
     // ---------------------------------------------------------------- Smart bar (1.5)
     /// <summary>Minimal bar: only kept tools are always shown; recently used ones come to the front for a while.</summary>
@@ -179,6 +310,17 @@ public sealed class LedgeSettings
 
     public bool Use24HourClock { get; set; } = false;
     public bool ShowSeconds { get; set; } = false;
+
+    // ---------------------------------------------------------------- Backup and Google Drive (2.9)
+    /// <summary>Exporting a backup needs a Google sign-in (the backup is then uploaded to Drive as well).</summary>
+    public bool BackupRequireGoogle { get; set; } = false;
+    /// <summary>OAuth client id from the user's own Google Cloud project (not secret).</summary>
+    public string GoogleClientId { get; set; } = "";
+    /// <summary>The desktop client's secret and the refresh token, protected for the Windows user (DPAPI).</summary>
+    public string GoogleClientSecretProtected { get; set; } = "";
+    public string GoogleRefreshTokenProtected { get; set; } = "";
+    /// <summary>The Google account the backups go to (shown only).</summary>
+    public string GoogleAccountNote { get; set; } = "";
     public bool ShowDate { get; set; } = true;
     public bool WeekStartsMonday { get; set; } = false;
 
@@ -219,6 +361,7 @@ public sealed class LedgeSettings
         Ruler ??= new(); Ruler.Normalize();
         Screenshot ??= new(); Screenshot.Normalize();
         Ocr ??= new(); Ocr.Normalize();
+        Currency ??= new(); Currency.Normalize();
         Recording ??= new(); Recording.Normalize();
         FavoriteCurrencies ??= d.FavoriteCurrencies;
         ToggleHotkey ??= d.ToggleHotkey;
@@ -259,6 +402,9 @@ public sealed class LedgeSettings
         MaxActiveTools = Math.Clamp(MaxActiveTools, 1, 12);
         ClipboardVisibleMinutes = Math.Clamp(ClipboardVisibleMinutes, 0, 1440);
         AccentColor = NormalizeAccent(AccentColor);
+        ThemePreset = string.IsNullOrWhiteSpace(ThemePreset) ? "Windows" : ThemePreset;
+        TextScale = Math.Clamp(TextScale, 90, 125);
+        if (Corners is not ("Square" or "Rounded" or "Round")) Corners = "Rounded";
         DeckToggleHotkey ??= ""; DeckOpenHotkey ??= ""; DeckPasteAllHotkey ??= "";
         DeckPasteNextHotkey ??= ""; DeckNewHotkey ??= ""; DeckSwitchHotkey ??= "";
         DeckMaxItems = Math.Clamp(DeckMaxItems, 5, 1000);
@@ -285,9 +431,72 @@ public sealed class LedgeSettings
             KnownSills.Add(id);
         }
         EnabledSills = EnabledSills.Where(AllSills.Contains).Distinct().ToList();
+        Profiles ??= new();
+        if (ProfilesVersion < 1 || Profiles.Count == 0) MigrateToProfiles();
+        NormalizeProfiles();
         if (string.IsNullOrWhiteSpace(ToggleHotkey)) ToggleHotkey = "Ctrl+Alt+Space";
         BaseCurrency = string.IsNullOrWhiteSpace(BaseCurrency) ? "USD" : BaseCurrency.ToUpperInvariant();
         FavoriteCurrencies = FavoriteCurrencies.Select(c => c.Trim().ToLowerInvariant()).Where(c => c.Length == 3).Distinct().ToList();
+    }
+
+    /// <summary>Makes profiles from older settings: the bar as it was (kept tools, date, centred/right tools from
+    /// "Center tools" or 2.7's sections) becomes the Default profile; each 2.7 space becomes a profile of its own.</summary>
+    void MigrateToProfiles()
+    {
+        var smart = SmartBar;
+        var kept = smart ? EnabledSills.Where(id => PinnedSills.Contains(id)).ToList() : EnabledSills.ToList();
+        var align = ToolsSection?.Position ?? (CenterTools ? SectionPosition.Center : SectionPosition.Left);
+        if (SectionsVersion < 1 && CenterTools) align = SectionPosition.Center;
+        var withDate = kept.Contains("calendar") || (!smart && EnabledSills.Contains("calendar"));
+        var def = BarProfile.Standard("Default", kept, withDate, align);
+        if (!ShowToolsButton) def.Spaces[0].Items.Remove(BarProfile.AllToolsItem);
+        Profiles = new() { def };
+        ActiveProfile = def.Id;
+        foreach (var sp in Spaces ?? new())
+        {
+            if (sp == null) continue;
+            var p = BarProfile.Standard(string.IsNullOrWhiteSpace(sp.Name) ? "Profile" : sp.Name.Trim(), sp.Tools ?? new(), withDate, align);
+            Profiles.Add(p);
+            if (sp.Id == ActiveSpace) ActiveProfile = p.Id;
+        }
+        CenterTools = false; SectionsVersion = 1;
+        ToolsSection = null; InfoSection = null; Spaces = null; ActiveSpace = null;
+        ProfilesVersion = 1;
+    }
+
+    void NormalizeProfiles()
+    {
+        Profiles = Profiles.Where(p => p != null && !string.IsNullOrWhiteSpace(p.Id)).GroupBy(p => p.Id).Select(g => g.First()).ToList();
+        if (Profiles.Count == 0) Profiles.Add(BarProfile.Standard("Default", EnabledSills.Where(PinnedSills.Contains)));
+        foreach (var p in Profiles)
+        {
+            p.Name = Clip(p.Name, "Profile", 40);
+            p.Tagline = (p.Tagline ?? "").Trim(); if (p.Tagline.Length > 60) p.Tagline = p.Tagline[..60];
+            p.Icon ??= "AccountCircle"; p.ImagePath ??= "";
+            p.Color = NormalizeAccent(p.Color) is { Length: > 0 } c ? c : "#2563EB";
+            if (!Enum.IsDefined(p.Picture)) p.Picture = ProfilePicture.Letter;
+            p.Spaces = (p.Spaces ?? new()).Where(x => x != null).Take(20).ToList();
+            var seen = new HashSet<string>();
+            foreach (var sp in p.Spaces)
+            {
+                sp.Id = string.IsNullOrWhiteSpace(sp.Id) ? Guid.NewGuid().ToString("N")[..8] : sp.Id;
+                sp.Name = Clip(sp.Name, "Space", 30);
+                if (!Enum.IsDefined(sp.Width)) sp.Width = SectionWidth.Hug;
+                if (!Enum.IsDefined(sp.Align)) sp.Align = SectionPosition.Left;
+                sp.Items = (sp.Items ?? new()).Where(i => i == BarProfile.AllToolsItem || AllSills.Contains(i)).Distinct().ToList();
+                // the All tools button exists once per profile; with "one tool per profile" every tool does
+                sp.Items = sp.Items.Where(i => (i != BarProfile.AllToolsItem && !OneToolPerProfile) || seen.Add(i)).ToList();
+            }
+        }
+        if (Profiles.All(p => p.Id != ActiveProfile)) ActiveProfile = Profiles[0].Id;
+        if (!Enum.IsDefined(PanelPosition)) PanelPosition = SectionPosition.Left;
+    }
+
+    static string Clip(string? v, string fallback, int max)
+    {
+        var t = (v ?? "").Trim();
+        if (t.Length == 0) t = fallback;
+        return t.Length > max ? t[..max] : t;
     }
 
     public static string DefaultPath => AppPaths.File("settings.json");
@@ -300,6 +509,8 @@ public sealed class LedgeSettings
         {
             var json = File.Exists(path) ? File.ReadAllText(path) : null;
             if (json != null && !json.Contains("\"knownSills\"")) s.KnownSills = new(V1Sills);
+            if (json != null && !json.Contains("\"sectionsVersion\"")) s.SectionsVersion = 0;
+            if (json != null && !json.Contains("\"profilesVersion\"")) s.ProfilesVersion = 0;
             if (json != null && !json.Contains("\"layoutVersion\""))
             {
                 if (s.Thickness == 44) s.Thickness = 30;

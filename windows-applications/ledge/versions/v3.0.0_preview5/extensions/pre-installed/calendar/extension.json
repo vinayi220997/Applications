@@ -1,0 +1,21 @@
+{
+  "id": "ledge.calendar",
+  "name": "Clock & calendar",
+  "version": "1.0.0",
+  "publisher": "Ledge",
+  "description": "Clock and calendar, with upcoming events",
+  "assembly": "Ledge.Tool.Calendar.dll",
+  "sdk": "1.0",
+  "kind": "tool",
+  "sills": [
+    "Ledge.App.Ui.CalendarSill"
+  ],
+  "preinstalled": true,
+  "tools": [
+    {
+      "id": "calendar",
+      "title": "Clock & calendar",
+      "icon": "CalendarMonthOutline"
+    }
+  ]
+}

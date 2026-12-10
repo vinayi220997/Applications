@@ -1,0 +1,12 @@
+{
+  "id": "sample.tally",
+  "name": "Tally counter",
+  "version": "1.0.0",
+  "publisher": "Ledge samples",
+  "description": "Counts things with one click. The example extension from the developer guide.",
+  "assembly": "Sample.Tally.dll",
+  "entry": "Sample.Tally.TallyExtension",
+  "sdk": "1.0",
+  "tools": [ { "id": "tally", "title": "Tally", "icon": "Counter" } ],
+  "permissions": []
+}

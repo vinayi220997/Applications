@@ -27,7 +27,7 @@ public sealed class App : Application
                 new Setter(Button.BackgroundProperty, Brushes.Transparent),
                 new Setter(Button.BorderThicknessProperty, new Thickness(0)),
                 new Setter(Button.PaddingProperty, new Thickness(7, 5)),
-                new Setter(Button.CornerRadiusProperty, new CornerRadius(6)),
+                new Setter(Button.CornerRadiusProperty, new CornerRadius(8)),
                 new Setter(Avalonia.Layout.Layoutable.VerticalAlignmentProperty, Avalonia.Layout.VerticalAlignment.Center),
             },
         });
@@ -61,13 +61,19 @@ public sealed class App : Application
         });
         Win11Styles.Add(Styles);
         Win11.Install(this);
+        Look.AddStyles(Styles);
+        // live chips on the bar (copied text, colours, links): soft rounded pills
         Styles.Add(new Style(x => x.OfType<Button>().Class("chip"))
         {
             Setters =
             {
-                new Setter(Button.BackgroundProperty, Brushes.Transparent),
-                new Setter(Button.PaddingProperty, new Thickness(6, 2)),
+                new Setter(Button.BackgroundProperty, new DynamicResourceExtension("LedgeFill")),
+                new Setter(Button.PaddingProperty, new Thickness(7, 2)),
+                new Setter(Button.CornerRadiusProperty, new CornerRadius(13)),
+                new Setter(Button.MinHeightProperty, 26d),
                 new Setter(Button.MaxWidthProperty, 170d),
+                new Setter(Button.MarginProperty, new Thickness(1, 0)),
+                new Setter(Avalonia.Layout.Layoutable.VerticalAlignmentProperty, Avalonia.Layout.VerticalAlignment.Center),
             },
         });
         Styles.Add(new Style(x => x.OfType<Button>().Class("row"))
@@ -89,6 +95,7 @@ public sealed class App : Application
         {
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             AppHost.Start();
+            try { Extensions.ExtensionManager.StartAll(); } catch (Exception ex) { Log.Error("extensions start", ex); }
             Win11.ApplyAccent();
             Bar = new BarWindow();
             if (AppHost.Platform is Platform.FallbackPlatform fp) fp.TopLevelProvider = () => Bar;
@@ -159,6 +166,7 @@ public sealed class App : Application
             CopyDeckService.UnregisterHotkeys();
             CopyDeckService.Flush();
             AppHost.Awake.Shutdown();
+            Extensions.ExtensionManager.StopAll();
             if (Ui.RecordingService.Current is { } rec) { try { Task.Run(() => rec.StopAsync()).Wait(15000); } catch (Exception ex) { Log.Error("recording on exit", ex); } }
             if (Bar != null) AppHost.Platform.UndockBar(Bar);
             _ = AppHost.Teams.DisposeAsync();

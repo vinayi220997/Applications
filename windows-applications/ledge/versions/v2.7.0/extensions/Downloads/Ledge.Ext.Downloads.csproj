@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>Ledge.Ext.Downloads</AssemblyName>
+    <RootNamespace>Ledge.Ext.Downloads</RootNamespace>
+    <ExtensionId>ledge.downloads</ExtensionId>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- the Chrome / Edge extension travels inside the package; Ledge writes it out for "Load unpacked" -->
+    <ExtensionContent Include="browser/**" PackagePath="browser/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

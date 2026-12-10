@@ -82,7 +82,7 @@ public sealed class SidePanelWindow : Window
             U.IconButton(MaterialIconKind.Close, "Close (Esc)", Close, 15));
         DockPanel.SetDock(actions, Avalonia.Controls.Dock.Right);
         header.Children.Add(actions);
-        header.Children.Add(U.Row(8, U.Icon(MaterialIconKind.DockWindow, 18), new TextBlock { Text = "Ledge", FontSize = 15, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center }));
+        header.Children.Add(U.Row(8, U.Icon(MaterialIconKind.DockWindow, 18), new TextBlock { Text = "Ledge", FontSize = Ty.X(15), FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center }));
 
         var strip = new DockPanel { Margin = new Thickness(8, 0, 8, 6) };
         DockPanel.SetDock(add, Avalonia.Controls.Dock.Right);
@@ -137,8 +137,10 @@ public sealed class SidePanelWindow : Window
     void ApplyTheme()
     {
         var dark = Application.Current?.ActualThemeVariant == ThemeVariant.Dark;
-        _root.Background = new SolidColorBrush(dark ? Color.Parse("#F21E1E22") : Color.Parse("#F7F7F7F9"));
-        _root.BorderBrush = new SolidColorBrush(dark ? Color.Parse("#33FFFFFF") : Color.Parse("#22000000"));
+        // the colour theme's own background (2.9.0_UI1), slightly see-through like before
+        var bg = Win11.Brush("LedgeBg") is ISolidColorBrush b ? b.Color : (dark ? Color.Parse("#1E1E22") : Color.Parse("#F7F7F9"));
+        _root.Background = new SolidColorBrush(Color.FromArgb(dark ? (byte)0xF2 : (byte)0xF7, bg.R, bg.G, bg.B));
+        _root.BorderBrush = Win11.Brush("LedgeStroke", new SolidColorBrush(dark ? Color.Parse("#33FFFFFF") : Color.Parse("#22000000")));
         _root.CornerRadius = new CornerRadius(S.ExpandedReserve ? 0 : 10);
         if (AppHost.Settings.ProtectFromCapture) AppHost.Platform.ExcludeFromCapture(this, true);
     }
@@ -266,7 +268,7 @@ public sealed class SidePanelWindow : Window
                 text = key == "clipboard" ? "Clipboard History" : sill.Title;
                 icon = sill.Icon;
             }
-            var label = new TextBlock { Text = text, FontSize = 13, VerticalAlignment = VerticalAlignment.Center, FontWeight = on ? FontWeight.SemiBold : FontWeight.Normal, MaxWidth = 220, TextTrimming = TextTrimming.CharacterEllipsis };
+            var label = new TextBlock { Text = text, FontSize = Ty.X(13), VerticalAlignment = VerticalAlignment.Center, FontWeight = on ? FontWeight.SemiBold : FontWeight.Normal, MaxWidth = 220, TextTrimming = TextTrimming.CharacterEllipsis };
             // The tab is three sibling buttons inside one chrome border (never a button inside a button, which
             // swallowed the close click): select, the group dropdown, and close.
             var select = new Button { Content = U.Row(6, U.Icon(icon, 15), label), Padding = new Thickness(8, 5, 4, 5), Background = Brushes.Transparent, BorderThickness = new Thickness(0), Tag = key };
@@ -341,7 +343,7 @@ public sealed class SidePanelWindow : Window
         if (g.Tools.Count == 0) m.Items.Add(new MenuItem { Header = "This group is empty", IsEnabled = false });
         m.Items.Add(new Separator());
         var edit = new MenuItem { Header = "Edit group…" };
-        edit.Click += (_, _) => U.Safe(() => { AddTab("launcher"); LauncherSill.RequestEditTabGroup(g.Id); });
+        edit.Click += (_, _) => U.Safe(() => { AddTab("launcher"); ToolHooks.RequestEditTabGroup(g.Id); });
         m.Items.Add(edit);
         return m;
     }
@@ -363,7 +365,7 @@ public sealed class SidePanelWindow : Window
                 Item("Open as a pop-up", () => { var t = ToolOf(key); Close(); if (t != "") App.Bar?.ShowPanel(t); }, ToolOf(key) != ""),
             },
         };
-        if (group != null) menu.Items.Add(Item("Edit group…", () => { AddTab("launcher"); LauncherSill.RequestEditTabGroup(group.Id); }));
+        if (group != null) menu.Items.Add(Item("Edit group…", () => { AddTab("launcher"); ToolHooks.RequestEditTabGroup(group.Id); }));
         return menu;
     }
 

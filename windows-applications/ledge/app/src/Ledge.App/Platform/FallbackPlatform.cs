@@ -187,6 +187,75 @@ public sealed class FallbackPlatform : IPlatform
     public void SetWindowShape(Window w, PixelPoint[]? polygon) => LastShape = polygon;
 
     /// <summary>X11: ImageMagick's import reads the root window.</summary>
+    static string Run(string exe, string args)
+    {
+        using var p = Process.Start(new ProcessStartInfo(exe, args) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false })!;
+        var o = p.StandardOutput.ReadToEnd(); p.WaitForExit(5000); return o;
+    }
+
+    /// <summary>X11 stand-in (xdotool): visible named windows of other processes.</summary>
+    public IReadOnlyList<WindowInfo> VisibleWindows()
+    {
+        var list = new List<WindowInfo>();
+        if (!File.Exists("/usr/bin/xdotool")) return list;
+        try
+        {
+            foreach (var id in Run("/usr/bin/xdotool", "search --onlyvisible --name .").Split('\n', StringSplitOptions.RemoveEmptyEntries).Reverse())
+            {
+                if (!long.TryParse(id.Trim(), out var h)) continue;
+                var pidText = Run("/usr/bin/xdotool", $"getwindowpid {h}").Trim();
+                if (int.TryParse(pidText, out var pid) && pid == Environment.ProcessId) continue;
+                if (WindowBounds((IntPtr)h) is not { } r || r.Width < 40 || r.Height < 30) continue;
+                var title = Run("/usr/bin/xdotool", $"getwindowname {h}").Trim();
+                string proc = ""; try { if (pid > 0) proc = Process.GetProcessById(pid).ProcessName; } catch { }
+                list.Add(new WindowInfo((IntPtr)h, title, proc, r));
+            }
+        }
+        catch (Exception ex) { Log.Error("windows", ex); }
+        return list;
+    }
+
+    public PixelRect? WindowBounds(IntPtr handle)
+    {
+        try
+        {
+            var v = Run("/usr/bin/xdotool", $"getwindowgeometry --shell {(long)handle}").Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .Select(l => l.Split('=')).Where(a => a.Length == 2).ToDictionary(a => a[0].Trim(), a => int.TryParse(a[1], out var n) ? n : 0);
+            return v.TryGetValue("WIDTH", out var w) && w > 0 && v.TryGetValue("HEIGHT", out var h) && h > 0 ? new PixelRect(v.GetValueOrDefault("X"), v.GetValueOrDefault("Y"), w, h) : null;
+        }
+        catch { return null; }
+    }
+
+    public SkiaSharp.SKBitmap? CaptureWindow(IntPtr handle)
+    {
+        try
+        {
+            if (!File.Exists("/usr/bin/import")) return null;
+            using var p = Process.Start(new ProcessStartInfo("/usr/bin/import", $"-silent -window {(long)handle} png:-") { RedirectStandardOutput = true, UseShellExecute = false })!;
+            using var ms = new MemoryStream();
+            p.StandardOutput.BaseStream.CopyTo(ms);
+            p.WaitForExit(10000);
+            return ms.Length > 0 ? SkiaSharp.SKBitmap.Decode(ms.ToArray()) : null;
+        }
+        catch (Exception ex) { Log.Error("capture window", ex); return null; }
+    }
+
+    /// <summary>Stand-in: remembers what would play (there's no sound device here).</summary>
+    public static (string File, int Volume, bool Loop)? LastSound { get; private set; }
+    public static bool SoundPlaying { get; private set; }
+    public static int VibrateRequests { get; private set; }
+
+    sealed class StopSound : IDisposable { public void Dispose() => SoundPlaying = false; }
+
+    public IDisposable? PlaySound(string file, int volume, bool loop)
+    {
+        if (!File.Exists(file)) return null;
+        LastSound = (file, volume, loop); SoundPlaying = true;
+        return new StopSound();
+    }
+
+    public string Vibrate(int milliseconds) { VibrateRequests++; return "No vibration device is connected to this PC."; }
+
     public SkiaSharp.SKBitmap? CaptureScreen(PixelRect r)
     {
         try
@@ -244,4 +313,29 @@ public sealed class FallbackPlatform : IPlatform
         new PermissionInfo("Microphone", "Not checked here", "Windows' microphone privacy switch is read on Windows only.", null),
         new PermissionInfo("Notifications", AppHost.Settings.ShowNotifications ? "On" : "Off", "Ledge shows its own messages; switch them in General.", null),
     };
+
+    // ---------------------------------------------------------------- 2.7: idle, lock, secret copies
+    /// <summary>Tests set this to pretend the user has been away.</summary>
+    public static double FakeIdleSeconds { get; set; }
+    public double IdleSeconds() => FakeIdleSeconds;
+    public event Action? SessionLocked;
+    public void RaiseSessionLocked() => SessionLocked?.Invoke();
+    public static string? LastSecret { get; private set; }
+    public static int SecretsCleared { get; private set; }
+
+    public async Task SetSecretTextAsync(string text, int clearAfterSeconds)
+    {
+        LastSecret = text;
+        await SetClipboardTextAsync(text, addToHistory: false);
+        if (clearAfterSeconds <= 0) return;
+        _ = Task.Delay(TimeSpan.FromSeconds(clearAfterSeconds)).ContinueWith(_ => Avalonia.Threading.Dispatcher.UIThread.Post(async () =>
+        {
+            try
+            {
+                var now = await GetClipboardTextAsync();
+                if (now == text || (now == null && _lastText == text)) { await SetClipboardTextAsync("", false); SecretsCleared++; }
+            }
+            catch { }
+        }));
+    }
 }

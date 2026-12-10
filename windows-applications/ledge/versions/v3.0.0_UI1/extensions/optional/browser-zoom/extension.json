@@ -1,0 +1,21 @@
+{
+  "id": "ledge.browserzoom",
+  "name": "Browser zoom",
+  "version": "1.0.0",
+  "publisher": "Ledge",
+  "description": "Zoom buttons while a browser is in front",
+  "assembly": "Ledge.Tool.BrowserZoom.dll",
+  "sdk": "1.0",
+  "kind": "tool",
+  "sills": [
+    "Ledge.App.Ui.BrowserSill"
+  ],
+  "preinstalled": false,
+  "tools": [
+    {
+      "id": "browser",
+      "title": "Browser zoom",
+      "icon": "Magnify"
+    }
+  ]
+}

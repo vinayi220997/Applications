@@ -1,0 +1,89 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <!-- net8.0 runs anywhere (used for Linux UI smoke tests); the Windows TFM adds WinRT media controls. -->
+    <TargetFrameworks>net8.0;net8.0-windows10.0.19041.0</TargetFrameworks>
+    <AssemblyName>Ledge</AssemblyName>
+    <RootNamespace>Ledge.App</RootNamespace>
+    <ApplicationIcon>Assets\ledge.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <BuiltInComInteropSupport>false</BuiltInComInteropSupport>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+    <SupportedOSPlatformVersion Condition="'$(TargetFramework)' == 'net8.0-windows10.0.19041.0'">10.0.17763.0</SupportedOSPlatformVersion>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net8.0-windows10.0.19041.0'">
+    <DefineConstants>$(DefineConstants);WINDOWS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <AvaloniaResource Include="Assets\**" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.3.23" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.23" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.23" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.23" />
+    <PackageReference Include="Material.Icons.Avalonia" Version="2.4.1" />
+    <PackageReference Include="System.Drawing.Common" Version="8.0.11" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+    <PackageReference Include="SkiaSharp.Skottie" Version="2.88.9" />
+  </ItemGroup>
+  <!-- ONNX Runtime: DirectML (GPU through DirectX 12) on Windows, CPU elsewhere -->
+  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0-windows10.0.19041.0'">
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.DirectML" Version="1.24.4" />
+    <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.24.4" />
+  </ItemGroup>
+  <!-- Extensions that come with Ledge: built first, packed to BuiltInExtensions\*.ledgeext, embedded in Ledge.exe and
+       unpacked to %AppData%\Ledge\extensions\ledge on first run. They load like any third-party extension. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\extensions\Downloads\Ledge.Ext.Downloads.csproj" ReferenceOutputAssembly="false" SetTargetFramework="TargetFramework=net8.0" SkipGetTargetFrameworkProperties="true" />
+    <ProjectReference Include="..\..\extensions\Wallet\Ledge.Ext.Wallet.csproj" ReferenceOutputAssembly="false" SetTargetFramework="TargetFramework=net8.0" SkipGetTargetFrameworkProperties="true" />
+    <ProjectReference Include="..\..\extensions\Notes\Ledge.Ext.Notes.csproj" ReferenceOutputAssembly="false" SetTargetFramework="TargetFramework=net8.0" SkipGetTargetFrameworkProperties="true" />
+  </ItemGroup>
+  <Target Name="EmbedBuiltInExtensions" BeforeTargets="PrepareResources" AfterTargets="ResolveProjectReferences">
+    <ItemGroup>
+      <_LedgeExt Include="$(MSBuildThisFileDirectory)BuiltInExtensions\*.ledgeext" />
+      <EmbeddedResource Include="@(_LedgeExt)" LogicalName="ext:%(_LedgeExt.Filename)%(_LedgeExt.Extension)" WithCulture="false" Type="Non-Resx" />
+      <EmbeddedResource Include="$(MSBuildThisFileDirectory)..\..\docs\EXTENSIONS.md" LogicalName="docs:EXTENSIONS.md" WithCulture="false" Type="Non-Resx" Condition="Exists('$(MSBuildThisFileDirectory)..\..\docs\EXTENSIONS.md')" />
+    </ItemGroup>
+  </Target>
+  <!-- Size (2.7): files only a debugger uses are left out of the published app: the runtime's debugging and dump
+       helpers, DirectML's debug layer and symbol files, and the ONNX import library. Nothing Ledge runs needs them. -->
+  <!-- Size (2.7): with -p:LedgeTrimWinSdk=true only the Windows API projection (Microsoft.Windows.SDK.NET, 25 MB) is
+       trimmed to the parts Ledge calls. Every other assembly, the .NET libraries included, is published whole, so
+       third-party extensions still find the full framework. -->
+  <PropertyGroup Condition="'$(LedgeTrimWinSdk)' == 'true' and '$(TargetFramework)' == 'net8.0-windows10.0.19041.0'">
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>partial</TrimMode>
+    <SuppressTrimAnalysisWarnings>true</SuppressTrimAnalysisWarnings>
+    <!-- keep the run-time behaviour of an untrimmed app -->
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
+    <UseSystemResourceKeys>false</UseSystemResourceKeys>
+    <DebuggerSupport>true</DebuggerSupport>
+    <EventSourceSupport>true</EventSourceSupport>
+    <EnableUnsafeBinaryFormatterSerialization>false</EnableUnsafeBinaryFormatterSerialization>
+    <StartupHookSupport>false</StartupHookSupport>
+    <MetadataUpdaterSupport>false</MetadataUpdaterSupport>
+  </PropertyGroup>
+  <Target Name="LedgeTrimOnlyWinSdk" AfterTargets="PrepareForILLink" Condition="'$(PublishTrimmed)' == 'true'">
+    <ItemGroup>
+      <ManagedAssemblyToLink Condition="'%(Filename)' != 'Microsoft.Windows.SDK.NET'">
+        <IsTrimmable>false</IsTrimmable>
+        <TrimMode>copy</TrimMode>
+      </ManagedAssemblyToLink>
+    </ItemGroup>
+  </Target>
+  <Target Name="LedgeDropDebugOnlyFiles" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <_LedgeDrop Include="@(ResolvedFileToPublish)" Condition="$([System.String]::Copy('%(Filename)').StartsWith('mscordaccore')) or '%(Filename)' == 'mscordbi' or '%(Filename)' == 'Microsoft.DiaSymReader.Native.amd64' or '%(Filename)' == 'DirectML.Debug' or '%(Extension)' == '.pdb' or '%(Extension)' == '.lib' or '%(Filename)%(Extension)' == 'Ledge.Sdk.xml'" />
+      <ResolvedFileToPublish Remove="@(_LedgeDrop)" />
+    </ItemGroup>
+  </Target>
+  <ItemGroup>
+    <ProjectReference Include="..\Ledge.Core\Ledge.Core.csproj" />
+    <ProjectReference Include="..\Ledge.Sdk\Ledge.Sdk.csproj" />
+  </ItemGroup>
+</Project>

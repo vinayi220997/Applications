@@ -1,0 +1,21 @@
+{
+  "id": "ledge.keepawake",
+  "name": "Keep Awake",
+  "version": "1.0.0",
+  "publisher": "Ledge",
+  "description": "Keep the PC awake for a while, until a time, or while an app runs",
+  "assembly": "Ledge.Tool.KeepAwake.dll",
+  "sdk": "1.0",
+  "kind": "tool",
+  "sills": [
+    "Ledge.App.Ui.KeepAwakeSill"
+  ],
+  "preinstalled": false,
+  "tools": [
+    {
+      "id": "awake",
+      "title": "Keep Awake",
+      "icon": "CoffeeOutline"
+    }
+  ]
+}

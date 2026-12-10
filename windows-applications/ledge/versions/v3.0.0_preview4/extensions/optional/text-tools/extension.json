@@ -1,0 +1,21 @@
+{
+  "id": "ledge.texttools",
+  "name": "Text tools",
+  "version": "1.0.0",
+  "publisher": "Ledge",
+  "description": "Change case, clean up lines, count words, optional AI writing",
+  "assembly": "Ledge.Tool.TextTools.dll",
+  "sdk": "1.0",
+  "kind": "tool",
+  "sills": [
+    "Ledge.App.Ui.TextSill"
+  ],
+  "preinstalled": false,
+  "tools": [
+    {
+      "id": "text",
+      "title": "Text tools",
+      "icon": "FormatLetterCase"
+    }
+  ]
+}

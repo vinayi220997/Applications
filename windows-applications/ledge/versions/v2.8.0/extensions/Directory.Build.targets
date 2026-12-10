@@ -1,0 +1,15 @@
+<Project>
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.targets', '$(MSBuildThisFileDirectory)../'))" Condition="Exists($([MSBuild]::GetPathOfFileAbove('Directory.Build.targets', '$(MSBuildThisFileDirectory)../')))" />
+  <!-- After each build: stage the DLL, extension.json and any ExtensionContent files, then zip them into <id>.ledgeext. -->
+  <Target Name="PackLedgeExtension" AfterTargets="Build" Condition="'$(ExtensionId)' != ''">
+    <PropertyGroup>
+      <_Stage>$(IntermediateOutputPath)ledgeext/</_Stage>
+    </PropertyGroup>
+    <RemoveDir Directories="$(_Stage)" />
+    <Copy SourceFiles="$(TargetPath);$(MSBuildProjectDirectory)/extension.json" DestinationFolder="$(_Stage)" />
+    <Copy SourceFiles="@(ExtensionContent)" DestinationFiles="@(ExtensionContent->'$(_Stage)%(PackagePath)')" />
+    <MakeDir Directories="$(ExtensionPackageDir)" />
+    <ZipDirectory SourceDirectory="$(_Stage)" DestinationFile="$(ExtensionPackageDir)$(ExtensionId).ledgeext" Overwrite="true" />
+    <Message Importance="high" Text="Ledge extension: $(ExtensionPackageDir)$(ExtensionId).ledgeext" />
+  </Target>
+</Project>

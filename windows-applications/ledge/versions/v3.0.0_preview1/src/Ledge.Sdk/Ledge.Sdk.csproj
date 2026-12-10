@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The contract between Ledge and its extensions. An extension references this (and Avalonia) without copying them:
+       Ledge supplies both at run time, so an extension is just its own DLL and an extension.json. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>Ledge.Sdk</AssemblyName>
+    <RootNamespace>Ledge.Sdk</RootNamespace>
+    <!-- the contract's version: extensions name the lowest one they need in extension.json ("sdk") -->
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.3.23" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,44 @@
+<Project>
+  <!-- Shared settings for every Ledge extension in this folder (and a model for your own: see CREATING_EXTENSIONS.md).
+       Two kinds:
+       - Ledge.Tool.*  tools that come from Ledge itself (2.9): built against Ledge.App for both targets (any OS and
+                       Windows), so they can use everything Ledge's own code uses.
+       - anything else SDK extensions: built against the public Ledge.Sdk only (net8.0, runs on any Ledge). -->
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+  <PropertyGroup>
+    <LedgeToolExtension Condition="$(MSBuildProjectName.StartsWith('Ledge.Tool.'))">true</LedgeToolExtension>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- where the packages go: packages/<target>/<id>.ledgeext -->
+    <ExtensionPackageRoot Condition="'$(ExtensionPackageRoot)' == ''">$(MSBuildThisFileDirectory)packages/</ExtensionPackageRoot>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(LedgeToolExtension)' == 'true'">
+    <TargetFrameworks>net8.0;net8.0-windows10.0.19041.0</TargetFrameworks>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <NoWarn>$(NoWarn);CA1416;CS1591</NoWarn>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(LedgeToolExtension)' == 'true' and '$(TargetFramework)' == 'net8.0-windows10.0.19041.0'">
+    <DefineConstants>$(DefineConstants);WINDOWS</DefineConstants>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(LedgeToolExtension)' != 'true'">
+    <TargetFramework>net8.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(LedgeToolExtension)' == 'true'">
+    <!-- Ledge itself (and through it Ledge.Core, Avalonia, icons, SkiaSharp…) is there at run time: compile only -->
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../src/Ledge.App/Ledge.App.csproj" Private="false" ExcludeAssets="runtime" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(LedgeToolExtension)' != 'true'">
+    <!-- provided by Ledge at run time: compile against them, don't copy them -->
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../src/Ledge.Sdk/Ledge.Sdk.csproj" Private="false" ExcludeAssets="runtime" />
+    <PackageReference Include="Avalonia" Version="11.3.23" ExcludeAssets="runtime" PrivateAssets="all" />
+    <PackageReference Include="Material.Icons.Avalonia" Version="2.4.1" ExcludeAssets="runtime" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- packed straight from the source folder; not copied to bin, so it never clashes in Ledge's publish output -->
+    <None Include="extension.json" />
+  </ItemGroup>
+</Project>

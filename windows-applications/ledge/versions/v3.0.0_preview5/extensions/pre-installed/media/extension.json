@@ -1,0 +1,21 @@
+{
+  "id": "ledge.media",
+  "name": "Now playing",
+  "version": "1.0.0",
+  "publisher": "Ledge",
+  "description": "What's playing, with previous, play/pause and next",
+  "assembly": "Ledge.Tool.Media.dll",
+  "sdk": "1.0",
+  "kind": "tool",
+  "sills": [
+    "Ledge.App.Ui.MediaSill"
+  ],
+  "preinstalled": true,
+  "tools": [
+    {
+      "id": "media",
+      "title": "Now playing",
+      "icon": "MusicNoteOutline"
+    }
+  ]
+}

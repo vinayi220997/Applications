@@ -272,11 +272,17 @@ public sealed class CurrencyService
         return File.Exists(p) ? JsonStore.Load<RateTable>(p) : null;
     }
 
-    public async Task<RateTable> GetRatesAsync(string baseCode, CancellationToken ct = default)
+    /// <summary>True when the last <see cref="GetRatesAsync"/> had to fall back to saved rates because the internet failed.</summary>
+    public bool LastWasOffline { get; private set; }
+
+    /// <summary>Rates for one base currency: saved ones less than a day old, otherwise fresh from the internet
+    /// (<paramref name="force"/>: always try the internet first); saved ones when offline.</summary>
+    public async Task<RateTable> GetRatesAsync(string baseCode, CancellationToken ct = default, bool force = false)
     {
         baseCode = baseCode.ToLowerInvariant();
+        LastWasOffline = false;
         var cached = Cached(baseCode);
-        if (cached != null && cached.Rates.Count > 0 && (_clock.Now - cached.Fetched) < TimeSpan.FromHours(24)) return cached;
+        if (!force && cached != null && cached.Rates.Count > 0 && (_clock.Now - cached.Fetched) < TimeSpan.FromHours(24)) return cached;
 
         Exception? last = null;
         foreach (var template in PrimaryUrls)
@@ -301,8 +307,38 @@ public sealed class CurrencyService
                 }
             }
         }
-        if (cached != null && cached.Rates.Count > 0) return cached; // stale but usable offline
+        if (cached != null && cached.Rates.Count > 0) { LastWasOffline = true; return cached; } // stale but usable offline
         throw new InvalidOperationException("Currency rates are unavailable (offline?)", last);
+    }
+
+    public static readonly string[] NameUrls =
+    {
+        "https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies.min.json",
+        "https://latest.currency-api.pages.dev/v1/currencies.min.json",
+    };
+
+    /// <summary>Every currency code with its name (saved for a week); the common ones when offline.</summary>
+    public async Task<Dictionary<string, string>> GetNamesAsync(CancellationToken ct = default)
+    {
+        var path = Path.Combine(_cacheDir, "currencies.json");
+        Dictionary<string, string>? saved = File.Exists(path) ? JsonStore.Load<Dictionary<string, string>>(path) : null;
+        if (saved is { Count: > 0 } && (_clock.Now - File.GetLastWriteTime(path)) < TimeSpan.FromDays(7)) return saved;
+        foreach (var url in NameUrls)
+        {
+            try
+            {
+                var json = await _http.GetStringAsync(url, ct);
+                var d = JsonSerializer.Deserialize<Dictionary<string, string>>(json);
+                if (d is { Count: > 0 })
+                {
+                    var clean = d.Where(kv => kv.Key.Length is >= 2 and <= 12).ToDictionary(kv => kv.Key.ToLowerInvariant(), kv => string.IsNullOrWhiteSpace(kv.Value) ? kv.Key.ToUpperInvariant() : kv.Value.Trim());
+                    JsonStore.Save(path, clean);
+                    return clean;
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested) { }
+        }
+        return saved is { Count: > 0 } ? saved : new Dictionary<string, string>(CommonNames.ToDictionary(kv => kv.Key, kv => kv.Value));
     }
 
     public async Task<double> ConvertAsync(double amount, string from, string to, CancellationToken ct = default)
