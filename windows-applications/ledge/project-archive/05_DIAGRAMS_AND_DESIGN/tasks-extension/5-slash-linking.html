@@ -1,0 +1,41 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="base.css"><link rel="stylesheet" href="common.css">
+<style>.ed{border:1.5px solid #0a64c8;border-radius:10px;padding:10px 12px;font-size:14px}.cur{border-left:2px solid #0a64c8;margin-left:1px}
+.pop{background:#fff;border-radius:12px;box-shadow:0 10px 28px rgba(0,0,0,.18);padding:8px;width:340px;font-size:13px;margin:6px 0 0 60px}
+.pop .r{display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:8px}.pop .r.on{background:#e3eefc}.pop .r .k{margin-left:auto;color:#8a90a0;font-size:11.5px}
+.id{font-family:Consolas,monospace;background:#eef0f4;border-radius:6px;padding:2px 7px;font-size:12px}
+table{border-collapse:collapse;font-size:13px;width:100%}td{padding:7px 6px;border-bottom:1px solid #eceef2;vertical-align:top}td:first-child{font-family:Consolas,monospace;font-weight:700;font-size:15px;color:#0a5cc2;width:44px}
+.tool{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid #eceef2;font-size:13px}.tool .e{font-size:18px;width:26px}</style></head><body>
+<h1>Mockup 5 · Linking with "/" and connecting to other Ledge tools</h1>
+<div class="sub">Type / anywhere (title, notes, subtasks) to pick a project. Type / again to go one level deeper: section, task, subtask. Small symbols set things quickly. Tasks also show up in your other Ledge tools.</div>
+<div class="row">
+<div style="width:470px"><div class="card"><div class="cap">Typing a link</div>
+<div class="ed">Check colours in /Brand kit/Co<span class="cur"></span></div>
+<div class="pop"><div style="font-size:11px;color:#6b7280;padding:2px 8px 6px">BRAND KIT ›</div>
+<div class="r on">📁 Colours <span style="color:#6b7280">section</span><span class="k">Enter</span></div>
+<div class="r">✓ Collect company colours <span class="id">BRD-4</span></div>
+<div class="r">✓ Colour contrast check <span class="id">BRD-9</span></div>
+<div style="font-size:11.5px;color:#8a90a0;padding:6px 8px 2px">/ = go deeper · Enter = link · Esc = cancel</div></div>
+<div style="margin-top:14px" class="ed" style="border-color:#e3e6ec">Check colours in <span style="color:#6d28d9;background:#ede9fe;border-radius:6px;padding:1px 6px;font-weight:600;font-size:13px">/Brand kit/Colours</span></div>
+<div class="note">The link becomes a coloured chip. If you rename the project later, the link still works (it points to the ID, not the name).</div></div>
+<div class="card" style="margin-top:16px"><div class="cap">Unique IDs, simple to read</div>
+<div class="ex" style="margin-top:0">Each project gets a short code you choose: <span class="id">WEB</span> Website launch, <span class="id">BRD</span> Brand kit.<br>Tasks and subtasks are numbered: <span class="id">WEB-12</span>, <span class="id">WEB-13</span>…<br>Path for people: <span class="id">/Website launch/Design/Finish homepage design</span><br>Link for any app: <span class="id">ledge://tasks/WEB-12</span></div></div></div>
+<div style="width:380px"><div class="card"><div class="cap">Symbols (quick typing)</div>
+<table><tr><td>/</td><td>Link a project, section, task or subtask. Type / again to go deeper.</td></tr>
+<tr><td>#</td><td>Category: <i>#Work</i></td></tr>
+<tr><td>@</td><td>Date / time: <i>@tomorrow 3pm</i>, <i>@fri 10-13</i></td></tr>
+<tr><td>!</td><td>Priority: <i>!high</i></td></tr>
+<tr><td>~</td><td>Alarm: <i>~15m</i> (15 min before), <i>~9:30</i></td></tr>
+<tr><td>+</td><td>Status: <i>+review</i></td></tr>
+<tr><td>&gt;</td><td>Make it a subtask of: <i>&gt;WEB-12</i></td></tr></table>
+<div class="note">Example: <b>Fix menu &gt;WEB-12 #Work @fri 3pm ~15m !high</b> creates a subtask under WEB-12 with all details.</div></div></div>
+<div style="width:380px"><div class="card"><div class="cap">Works with your other Ledge tools</div>
+<div class="tool"><span class="e">📅</span><div><b>Calendar</b>: tasks with a time appear on your calendar</div></div>
+<div class="tool"><span class="e">⏰</span><div><b>Reminders</b>: task alarms show in your reminders list</div></div>
+<div class="tool"><span class="e">🎯</span><div><b>Focus timer</b>: "Focus on this task", time is saved on the task</div></div>
+<div class="tool"><span class="e">📸</span><div><b>Screenshot</b>: "Send to task…" attaches the picture</div></div>
+<div class="tool"><span class="e">📋</span><div><b>Clipboard</b>: turn any copied text into a task</div></div>
+<div class="tool"><span class="e">🔒</span><div><b>Secure notes</b>: link a note, it stays locked</div></div>
+<div class="tool"><span class="e">🚀</span><div><b>Launcher</b>: attach an app/folder, open it from the task</div></div>
+<div class="tool" style="border:0"><span class="e">🌐</span><div><b>Browser companion</b>: save the current web page as a task</div></div>
+</div></div>
+</div></body></html>

@@ -1,0 +1,36 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="base.css">
+<style>
+.pop{background:#fff;border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.16);padding:14px;width:460px}
+.search{display:flex;align-items:center;gap:8px;background:#f0f2f5;border-radius:10px;padding:9px 12px;font-size:14px;margin-bottom:12px;border:2px solid #0a64c8}
+.search .q{flex:1}.search .x{color:#6b7280}
+.g{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.t{background:#f6f7f9;border-radius:10px;padding:10px 4px;text-align:center;font-size:12px}.t b{display:block;font-size:22px;margin-bottom:4px}
+.t.hit{background:#e3eefc;outline:2px solid #0a64c8}.t.dim{opacity:.25}
+mark{background:#fde68a;border-radius:3px;padding:0 1px}
+.cat{font-size:11px;color:#6b7280;font-weight:600;letter-spacing:.05em;text-transform:uppercase;margin:4px 0 6px}
+.rowx{display:flex;align-items:center;gap:10px;background:#f6f7f9;border-radius:10px;padding:10px 12px;margin-bottom:6px;font-size:13.5px}.rowx small{color:#6b7280;display:block;font-size:11.5px}
+.rowx .sw{margin-left:auto;width:36px;height:20px;border-radius:10px;background:#0a64c8}
+</style></head><body>
+<h1>7 · Search in All tools</h1>
+<div class="sub">A search box at the top of <b>All tools</b> on the bar, and the same box on <b>Settings › Home › All tools</b>. It's ready to type as soon as the panel opens. It matches the tool's name, its description and its category, so "money" finds Currency. Enter opens the first match, Esc clears the box. Third-party extensions are found the same way.</div>
+<div class="row">
+ <div class="pop">
+  <div class="ph">▦ All tools <span class="sp"></span><span class="ic">⚙ ✕</span></div>
+  <div class="search">🔍 <span class="q">cur|</span><span class="x">✕</span></div>
+  <div class="cat">2 matches</div>
+  <div class="g">
+   <div class="t hit"><b>💱</b><mark>Cur</mark>rency</div>
+   <div class="t hit"><b>⚖️</b>Units<br><small style="color:#6b7280">“<mark>cur</mark>rencies” in its description</small></div>
+   <div class="t dim"><b>📋</b>Clipboard</div><div class="t dim"><b>🚀</b>Launcher</div>
+   <div class="t dim"><b>📷</b>Screenshot</div><div class="t dim"><b>⏰</b>Reminders</div><div class="t dim"><b>🎨</b>Colour</div><div class="t dim"><b>✅</b>Tasks</div>
+  </div>
+  <div class="note">Non-matching tools fade out while you type, then hide when the box has 2 or more letters, so the list gets short. Matches keep their usual order.</div>
+ </div>
+ <div class="card" style="width:520px">
+  <div class="ph">Settings › Home › All tools</div>
+  <div class="search">🔍 <span class="q">down|</span><span class="x">✕</span></div>
+  <div class="rowx">⬇️ <div><mark>Down</mark>loads<small>Browser companion · your browser downloads in one place</small></div><span class="sw"></span></div>
+  <div class="rowx">📸 <div>Screenshot<small>Capture · "Save to <mark>Down</mark>loads" option</small></div><span class="sw"></span></div>
+  <div class="note">Here the search also looks in each tool's description, so you can find a tool by what it does. Categories with no match are hidden while you search.</div>
+ </div>
+</div></body></html>

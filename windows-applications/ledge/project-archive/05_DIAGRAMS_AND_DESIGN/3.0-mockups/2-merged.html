@@ -1,0 +1,41 @@
+<html><head><link rel="stylesheet" href="base.css"><style>.p{width:370px}.big{font-size:30px;font-weight:700;color:#0a5cc2;margin:10px 0 2px}.in{border:2px solid #0a64c8;border-radius:10px;padding:10px;font-size:15px;margin-bottom:10px}.ft{display:flex;gap:8px;align-items:center}.ft .b{flex:1;background:#f3f4f7;border-radius:10px;padding:9px;font-size:15px;font-weight:600}.ft .b small{display:block;font-size:10px;color:#6b7280;font-weight:600}.sw{width:34px;height:34px;border-radius:17px;background:#0a64c8;color:#fff;display:flex;align-items:center;justify-content:center}.r{background:#f3f4f7;border-radius:10px;padding:9px 11px;font-size:13px;margin-bottom:6px;display:flex;align-items:center;gap:8px}.r .n{flex:1}.jn{background:#0a64c8;color:#fff;border-radius:8px;padding:4px 10px;font-size:12px;font-weight:600}</style></head><body>
+<h1>2 · Merged tools: one panel with tabs (M1, M3, M4, M5 shown; the others work the same way)</h1>
+<div class="sub">Same look as today's panels. The tabs are the widgets from mockup 1; a pinned widget opens its own tab. Every feature and all saved data (favourites, history, decks, settings) carry over.</div>
+<div class="row">
+<div class="card p"><div class="ph">⇄ Converter<span style="flex:1"></span><span class="ic">📌 ⤢ ⚙ ✕</span></div>
+ <div class="tabs"><div class="tab">Units</div><div class="tab on">Currency</div></div>
+ <div class="in">2,500</div>
+ <div class="ft"><div class="b"><small>FROM</small>USD</div><div class="sw">⇄</div><div class="b"><small>TO</small>INR</div></div>
+ <div class="big">₹2,32,597.17</div><div class="note" style="margin-top:0">1 USD = 93.04 INR · one set of rates for both tabs</div>
+ <div class="lbl">Quick</div><span class="chip">EUR</span><span class="chip">GBP</span><span class="chip">JPY</span><span class="chip">+</span>
+ <div class="note"><b>M1</b>: Currency converter + Unit &amp; currency converter. Units tab = today's unit converter.</div></div>
+<div class="card p"><div class="ph">📷 Capture<span style="flex:1"></span><span class="ic">📌 ⤢ ⚙ ✕</span></div>
+ <div class="tabs"><div class="tab on">Screenshot</div><div class="tab">Record</div><div class="tab">Screen text</div></div>
+ <div class="lbl">Capture from (shared by all three)</div>
+ <div class="grid3"><div class="tile on">Area<small>Drag a box</small></div><div class="tile">Window<small>Click a window</small></div><div class="tile">Full screen<small>This monitor</small></div><div class="tile">Free draw<small>Any shape</small></div><div class="tile">All screens<small>Every monitor</small></div><div class="tile">Last area<small>Same again</small></div></div>
+ <div class="btn" style="margin-top:12px">Take screenshot</div>
+ <div class="note"><b>M4</b>: Screenshot + Screen recording + Screen text. On the bar it can still show as three buttons (three widgets).</div></div>
+<div class="card p"><div class="ph">📋 Clipboard<span style="flex:1"></span><span class="ic">📌 ⤢ ⚙ ✕</span></div>
+ <div class="tabs"><div class="tab">History</div><div class="tab on">Collect &amp; paste</div></div>
+ <div class="r"><span class="n"><b>Collecting</b> into Deck 1 · 3 items</span><span class="chip acc" style="margin:0">On</span></div>
+ <div class="r">1 · First paragraph of the report</div><div class="r">2 · https://example.com/quarterly</div><div class="r">3 · summary.xlsx</div>
+ <div class="row" style="gap:8px;margin-top:8px"><div class="btn" style="flex:1">Paste all</div><div class="btn t" style="flex:1">Paste next</div></div>
+ <div class="note"><b>M5</b>: Copy Deck becomes the "Collect &amp; paste" tab of Clipboard history. Same shortcuts.</div></div>
+</div>
+<div class="row" style="margin-top:22px">
+<div class="card p"><div class="ph">✎ Text tools<span style="flex:1"></span><span class="ic">📌 ⤢ ⚙ ✕</span></div>
+ <div class="tabs"><div class="tab on">Selected text</div><div class="tab">Transform</div><div class="tab">Find</div></div>
+ <div class="r"><span class="n">“5 km in miles” — selected in Chrome</span></div>
+ <span class="chip">Copy</span><span class="chip">Convert → 3.11 mi</span><span class="chip">Search</span><span class="chip">UPPER</span><span class="chip">Remind me</span>
+ <div class="note"><b>M3</b>: Selected text + Text tools + Find in text. Developer tools stays separate.</div></div>
+<div class="card p"><div class="ph">🎥 Meetings<span style="flex:1"></span><span class="ic">📌 ⤢ ⚙ ✕</span></div>
+ <div class="r" style="background:#e3eefc"><span class="n"><b>In a call</b> · Teams · 12:04</span>🎤 📷 <span class="jn" style="background:#c62828">Leave</span></div>
+ <div class="lbl">Next</div>
+ <div class="r"><span class="n">Design review<br><small style="color:#6b7280">15:00 · Google Meet</small></span><span class="jn">Join</span></div>
+ <div class="r"><span class="n">1:1 with Priya<br><small style="color:#6b7280">16:30 · Teams</small></span><span class="jn">Join</span></div>
+ <div class="note"><b>M2</b>: Teams meeting + Upcoming meetings.</div></div>
+<div class="card p"><div class="ph">🚀 Launcher<span style="flex:1"></span><span class="ic">📌 ⤢ ⚙ ✕</span></div>
+ <div class="lbl">Group · Morning</div>
+ <div class="r">🌐 <span class="n">Outlook web</span></div><div class="r">📁 <span class="n">Projects folder</span></div><div class="r" style="background:#e3eefc">⌘ <span class="n">Command: git pull in ~/repo</span><span class="chip" style="margin:0">Run</span></div>
+ <div class="note"><b>M9</b>: My commands become a kind of Launcher item. <b>M6</b> Focus timer → tab in Reminders. <b>M7</b> Browser zoom + Link tools → Browser tool. <b>M8</b> Colour picker + Ruler → “Measure &amp; pick”.</div></div>
+</div></body></html>

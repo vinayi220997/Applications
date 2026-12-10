@@ -1,0 +1,34 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="base.css"><link rel="stylesheet" href="common.css">
+<style>.col{background:#f3f4f7;border-radius:12px;padding:10px;width:205px}.col h4{margin:0 0 8px;font-size:13px;display:flex;gap:6px;align-items:center}.col .task{display:block}
+.f{margin-bottom:10px}.f label{display:block;font-size:11.5px;color:#6b7280;font-weight:600;margin-bottom:4px}.in{background:#f3f4f7;border-radius:8px;padding:8px 10px;font-size:13px}.two{display:flex;gap:8px}.two>div{flex:1}
+.drop{background:#f3f4f7;border-radius:8px;padding:8px 10px;display:flex;justify-content:space-between}</style></head><body>
+<h1>Mockup 2 · Board view and the task editor</h1>
+<div class="sub">Board: one column per status. Drag a card to another column to change its status. Clicking a task opens the editor on the right (same window, no popups that close by accident).</div>
+<div class="row">
+<div class="win" style="width:900px"><div class="wh">✓ Tasks › Website launch<span class="sp"></span><div class="seg2"><span>List</span><span class="on">Board</span><span>Calendar</span></div><span class="x">✕</span></div>
+<div style="display:flex;gap:10px;padding:12px">
+<div class="col"><h4><span class="pill s-todo">To do</span>3</h4>
+<div class="task"><div class="tt">Buy domain name</div><div class="meta"><span class="pill c-home">Personal</span><span>⏰ 15:00</span></div></div>
+<div class="task"><div class="tt">Collect product photos</div><div class="meta"><span class="pill c-work">Work</span></div></div>
+<div class="task"><div class="tt">Ask for logo files</div><div class="meta"><span class="pill c-work">Work</span><span>📅 Mon</span></div></div></div>
+<div class="col"><h4><span class="pill s-prog">In progress</span>2</h4>
+<div class="task" style="outline:2px solid #0a64c8"><div class="tt">Finish homepage design</div><div class="meta"><span class="pill c-work">Work</span><span>🕘 10:00–13:00</span><span>☑ 2/5</span></div></div>
+<div class="task"><div class="tt">Write About page text</div><div class="meta"><span class="pill c-work">Work</span><span>📅 Fri</span></div></div></div>
+<div class="col"><h4><span class="pill s-rev">Waiting review</span>1</h4>
+<div class="task"><div class="tt">Price list</div><div class="meta"><span class="pill c-study">Research</span></div></div>
+<div style="border:1.5px dashed #c5cbd6;border-radius:10px;height:46px;display:flex;align-items:center;justify-content:center;color:#8a90a0">drop here</div></div>
+<div class="col"><h4><span class="pill s-done">Done</span>4</h4>
+<div class="task" style="opacity:.6"><div class="tt d">Pick colour palette</div></div></div>
+</div></div>
+<div class="win" style="width:330px"><div class="wh">Edit task<span class="sp"></span><span class="x">🗑 &nbsp; ✕</span></div>
+<div style="padding:14px">
+<div class="f"><label>Title</label><div class="in" style="font-weight:600">Finish homepage design</div></div>
+<div class="two"><div class="f"><label>Project</label><div class="drop">Website launch <span>⌄</span></div></div><div class="f"><label>Section</label><div class="drop">Design <span>⌄</span></div></div></div>
+<div class="two"><div class="f"><label>Status</label><div class="drop"><span class="pill s-prog">In progress</span><span>⌄</span></div></div><div class="f"><label>Category</label><div class="drop"><span class="pill c-work">Work</span><span>⌄</span></div></div></div>
+<div class="two"><div class="f"><label>Start</label><div class="in">Today · 10:00</div></div><div class="f"><label>End</label><div class="in">Today · 13:00</div></div></div>
+<div class="f"><label>Alarm</label><div style="display:flex;gap:6px;flex-wrap:wrap"><span class="chip">None</span><span class="chip">At start</span><span class="chip acc">15 min before</span><span class="chip">Custom…</span></div></div>
+<div class="f"><label>Priority</label><div class="seg2"><span>Low</span><span>Medium</span><span class="on">High</span></div></div>
+<div class="f"><label>Checklist</label><div style="line-height:1.8">☑ Hero section<br>☑ Menu<br>☐ Footer<br>☐ Mobile view<br>☐ Final check<br><span style="color:#0a64c8">＋ Add step</span></div></div>
+<div class="f"><label>Notes</label><div class="in" style="color:#8a90a0;height:40px">Use the blue theme from…</div></div>
+</div></div>
+</div></body></html>

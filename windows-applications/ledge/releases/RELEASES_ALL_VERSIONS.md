@@ -1,9 +1,16 @@
 # Ledge releases: all versions
 
-One folder per version. Each holds the release notes (`README.md`), download page (`DOWNLOAD.md`), checksums (`SHA256SUMS.txt`) and the test results. and both `.exe` files (installer and portable).
+One folder per version. Each holds the release notes (`README.md`), download page (`DOWNLOAD.md`), checksums (`SHA256SUMS.txt`) and the test results, and both `.exe` files (installer and portable). From 2.9.0 on, each folder also has a **full** installer, a portable zip (Ledge plus all extensions) and an `extensions-<version>/` folder with every extension as a separate `.ledgeext` file, for people who used the normal installer.
+
+**Preview of the next version:** [3.0.0 preview 7](previews/v3.0.0_preview7) (in development). Extensions released on their own, like Tasks: [`../extensions/separate`](../extensions/separate).
 
 | Version | Date | Installer | Portable | Notes |
 |---|---|---|---|---|
+| **2.9.0_UI1** | 2026-12-09 | [Ledge-Setup-2.9.0_UI1.exe](v2.9.0_UI1/Ledge-Setup-2.9.0_UI1.exe) · [full](v2.9.0_UI1/Ledge-Setup-2.9.0_UI1-full.exe) | [Ledge-2.9.0_UI1-portable-full.zip](v2.9.0_UI1/Ledge-2.9.0_UI1-portable-full.zip) | [v2.9.0_UI1/](v2.9.0_UI1) · [extensions](v2.9.0_UI1/extensions-2.9.0_UI1) |
+| **2.9.0** | 2026-12-08 | [Ledge-Setup-2.9.0.exe](v2.9.0/Ledge-Setup-2.9.0.exe) · [full](v2.9.0/Ledge-Setup-2.9.0-full.exe) | [Ledge-2.9.0-portable-full.zip](v2.9.0/Ledge-2.9.0-portable-full.zip) | [v2.9.0/](v2.9.0) · [extensions](v2.9.0/extensions-2.9.0) |
+| **2.8.1** | 2026-12-08 | [Ledge-Setup-2.8.1.exe](v2.8.1/Ledge-Setup-2.8.1.exe) | [Ledge-2.8.1-portable.exe](v2.8.1/Ledge-2.8.1-portable.exe) | [v2.8.1/](v2.8.1) |
+| **2.8.0** | 2026-12-06 | [Ledge-Setup-2.8.0.exe](v2.8.0/Ledge-Setup-2.8.0.exe) | [Ledge-2.8.0-portable.exe](v2.8.0/Ledge-2.8.0-portable.exe) | [v2.8.0/](v2.8.0) |
+| **2.7.0** | 2026-12-06 | [Ledge-Setup-2.7.0.exe](v2.7.0/Ledge-Setup-2.7.0.exe) | [Ledge-2.7.0-portable.exe](v2.7.0/Ledge-2.7.0-portable.exe) | [v2.7.0/](v2.7.0) |
 | **2.6.0_UI1** | 2026-12-04 | [Ledge-Setup-2.6.0_UI1.exe](v2.6.0_UI1/Ledge-Setup-2.6.0_UI1.exe) | [Ledge-2.6.0_UI1-portable.exe](v2.6.0_UI1/Ledge-2.6.0_UI1-portable.exe) | [v2.6.0_UI1/](v2.6.0_UI1) |
 | 2.6.0 | 2026-12-04 | [Ledge-Setup-2.6.0.exe](v2.6.0/Ledge-Setup-2.6.0.exe) | [Ledge-2.6.0-portable.exe](v2.6.0/Ledge-2.6.0-portable.exe) | [v2.6.0/](v2.6.0) |
 | **2.5.0** | 2026-12-04 | [Ledge-Setup-2.5.0.exe](v2.5.0/Ledge-Setup-2.5.0.exe) | [Ledge-2.5.0-portable.exe](v2.5.0/Ledge-2.5.0-portable.exe) | [v2.5.0/](v2.5.0) |

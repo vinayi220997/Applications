@@ -1,0 +1,44 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="base.css">
+<style>
+.vid{background:linear-gradient(135deg,#1e3a8a,#0f766e);height:270px;border-radius:10px;position:relative;color:#fff;display:flex;align-items:center;justify-content:center;font-size:42px}
+.vid .tc{position:absolute;left:12px;bottom:10px;font-size:13px;background:#0008;border-radius:6px;padding:3px 8px}
+.ctrl{display:flex;align-items:center;gap:10px;margin:12px 0 8px;font-size:13px}
+.pb{width:34px;height:34px;border-radius:17px;background:#0a64c8;color:#fff;display:flex;align-items:center;justify-content:center}
+.tl{position:relative;height:56px;margin:6px 0 4px}
+.strip{position:absolute;inset:8px 0;display:flex;border-radius:8px;overflow:hidden}
+.strip div{flex:1;background:linear-gradient(135deg,#1e3a8a,#0f766e);border-right:1px solid #fff3}
+.shade{position:absolute;top:8px;bottom:8px;background:#0009}
+.sel{position:absolute;top:4px;bottom:4px;left:14%;right:22%;border:3px solid #f59e0b;border-radius:9px}
+.h{position:absolute;top:2px;bottom:2px;width:12px;background:#f59e0b;border-radius:5px}
+.ph2{position:absolute;top:0;bottom:0;width:2px;background:#fff;left:41%;box-shadow:0 0 0 1px #0a64c8}
+.times{display:flex;justify-content:space-between;font-size:12px;color:#4b5160}
+.btns{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}.b{background:#f0f2f5;border-radius:9px;padding:8px 12px;font-size:13px}.b.a{background:#0a64c8;color:#fff;font-weight:600}
+.shots{display:flex;gap:8px;margin-top:8px}.shot{width:96px;font-size:11px;color:#4b5160;text-align:center}.shot div{height:54px;border-radius:6px;background:linear-gradient(135deg,#1e3a8a,#0f766e);margin-bottom:3px}
+.done{display:flex;gap:8px;flex-wrap:wrap}.done .b.new{outline:2px solid #0a64c8;background:#e3eefc;color:#0a5cc2;font-weight:600}
+</style></head><body>
+<h1>9 · Edit a recording: trim and capture frames</h1>
+<div class="sub">The window that opens after a recording gets an <b>Edit</b> button next to Play. The editor does two things for now: <b>Trim</b> (drag the yellow handles to cut the start and the end) and <b>Capture frame</b> (saves the picture at the playhead's exact time). There's room to add more tools later. This is a Screen recording extension update, so only that extension's version goes up.</div>
+<div class="row">
+ <div class="card" style="width:420px">
+  <div class="ph">After recording (today's window)</div>
+  <div class="vid" style="height:150px">▶</div>
+  <div class="note">Recording 2026-12-10 182315 · 0:26 · 18.4 MB</div>
+  <div class="btns"><span class="b a">▷ Play</span><span class="b a" style="background:#e3eefc;color:#0a5cc2">✂ Edit</span><span class="b">Save a copy…</span><span class="b">Share</span><span class="b">Show in folder</span><span class="b">Delete</span></div>
+  <div class="note"><b>Edit</b> is new. Everything else stays as it is.</div>
+ </div>
+ <div class="card" style="width:640px">
+  <div class="ph">✂ Edit recording <span class="sp"></span><span class="ic">✕</span></div>
+  <div class="vid">▶<span class="tc">0:10.6 / 0:26.0</span></div>
+  <div class="ctrl"><span class="pb">▶</span> 0:10.6 <span style="flex:1"></span><span class="b">◀ frame</span><span class="b">frame ▶</span><span class="b a">📸 Capture frame</span></div>
+  <div class="tl"><div class="strip"><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div></div>
+   <div class="shade" style="left:0;width:14%"></div><div class="shade" style="right:0;width:22%"></div>
+   <div class="sel"></div><div class="h" style="left:calc(14% - 4px)"></div><div class="h" style="right:calc(22% - 4px)"></div><div class="ph2"></div></div>
+  <div class="times"><span>Start 0:03.6</span><span>New length 0:16.7 (was 0:26.0)</span><span>End 0:20.3</span></div>
+  <div class="lbl">Captured frames (2)</div>
+  <div class="shots"><div class="shot"><div></div>0:05.2</div><div class="shot"><div></div>0:10.6</div></div>
+  <div class="note">Each frame is saved as a PNG next to the recording ("Recording … at 0m10.6s.png") and copied to the clipboard. Click one to open it in the image editor.</div>
+  <div class="lbl">Save</div>
+  <div class="done"><span class="b new">Save as a new video</span><span class="b">Replace the original</span><span class="b">Cancel</span></div>
+  <div class="note">Saving uses Windows' own video tools (no download needed), keeps the sound, and shows progress. The original is kept unless you choose Replace.</div>
+ </div>
+</div></body></html>

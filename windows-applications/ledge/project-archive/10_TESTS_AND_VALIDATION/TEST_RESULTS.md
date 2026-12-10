@@ -4,6 +4,12 @@ Unit tests run with `dotnet test`. The UI self-test starts the real app on a Lin
 
 | Version | Unit tests | UI self-test | Run on Windows | Full results |
 |---|---|---|---|---|
+| 3.0.0 preview 7 (in development) | 1341 (preview 4) | preview 7 steps pass | Partly: recording, side panel, downloads confirmed | [releases/previews/v3.0.0_preview7](../../releases/previews/v3.0.0_preview7/test-results) |
+| 2.9.0_UI1 | 1326/1326 | 132/133 (one test-timing step, fixed in source) | Not yet | [releases/v2.9.0_UI1](../../releases/v2.9.0_UI1/test-results) |
+| 2.9.0 | 1318/1318 | 131/131 | Not yet | [releases/v2.9.0](../../releases/v2.9.0/test-results) |
+| 2.8.1 | 1302/1302 | 128/128 | Not yet | [releases/v2.8.1](../../releases/v2.8.1/test-results) |
+| 2.8.0 | 1302/1302 | 127/127 | Not yet | [releases/v2.8.0](../../releases/v2.8.0/test-results) |
+| 2.7.0 | 1300/1300 | 127/127 | Not yet | [releases/v2.7.0](../../releases/v2.7.0/test-results) |
 | 2.6.0 | 1184/1184 | 108/108 | Not yet | [releases/v2.6.0](../../releases/v2.6.0/test-results) |
 | 2.5.0 | 1172/1172 | 106/106 | Not yet | [releases/v2.5.0](../../releases/v2.5.0/test-results) |
 | 2.4.0 | 1157/1157 | 101/101 | Not yet | [releases/v2.4.0](../../releases/v2.4.0/test-results) |

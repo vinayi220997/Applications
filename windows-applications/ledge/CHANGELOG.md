@@ -3,6 +3,55 @@
 All notable changes to Ledge, newest first. Full release notes for each version are in [`releases/`](releases).
 
 
+## [3.0.0 preview 7](releases/previews/v3.0.0_preview7) - 2026-12-10 (in development)
+
+Not a finished release. Includes previews 1–6 and 3.0.0_UI1. Details: [`releases/previews/v3.0.0_preview7/README.md`](releases/previews/v3.0.0_preview7/README.md).
+- Pinned/Smart tools per space, drag tools between spaces, Alt+drag on the bar, hidden and reorderable spaces, tool categories, All tools search, Refresh.
+- Tool icon styles (Normal, Colourful, 3D, Flat) with icon rules for extension makers.
+- Per-extension Sync data; recording Edit (trim, save frame); Ledge Companion 1.2.0.
+- Keyboard shortcuts page, safe mode, Copy diagnostics.
+- Windows fixes: recording stopped after the countdown, side panel moved by Windows, browser downloads not reaching Ledge, no device sound in recordings.
+
+## Tasks extension 1.0.0 - 2026-12-10 (separate)
+
+- New separate extension: projects, sections, tasks and subtasks, custom statuses and categories, start/end times, alarms, rich notes, links between tasks, board view, calendar sync. [`extensions/separate/tasks`](extensions/separate/tasks)
+
+## [2.9.0_UI1](releases/v2.9.0_UI1) - 2026-12-09
+
+UI-only release (same tools, data and extensions as 2.9.0). Full list: [`releases/v2.9.0_UI1/UI_UX_CHANGELOG.md`](releases/v2.9.0_UI1/UI_UX_CHANGELOG.md).
+- Tool panels stay open until ✕, the tool's button or Esc (setting for close-on-outside-click).
+- Settings › Appearance: 8 colour themes (light and dark), accent colour, density, corners, text size, bar glass, animations.
+- Modern controls: Fluent icons, − value + steppers, rounded dropdowns, segmented choices, tiles, calm empty states, small animations.
+- Every tool panel redesigned (Screen text, Screenshot, Recording, Currency, Reminders/Alarms, Extensions, Wallet/Notes, Profiles & spaces with live bar preview).
+- Launcher: a missing app, file or folder opens a window that explains why and offers Find it again, Search/reinstall, launch settings or Remove.
+
+## [2.9.0](releases/v2.9.0) - 2026-12-08
+
+- Every tool is an extension with its own folder, version, README, GUIDE and CHANGELOG. 8 pre-installed, 22 optional; install `.ledgeext` or `.zip` from Settings › Extensions. New **full** installer with all extensions.
+- Password Wallet security questions with a waiting period (3–48 h) to recover the master password.
+- Backup point: one encrypted `.ledgebackup` file (settings, profiles, tool data, extensions); restore with the backup password or security questions.
+- Google Drive: upload, list and restore backups; restore from a share link.
+- Ledge Companion 1.1.0 for Chrome and Edge: wallet password suggestions in sign-in boxes, offer to save new passwords, downloads.
+
+## [2.8.1](releases/v2.8.1) - 2026-12-08
+
+- Fix: a Hug space (for example the Date space with seconds on) scrolled when its content grew, even with free room on the bar.
+
+## [2.8.0](releases/v2.8.0) - 2026-12-06
+
+- Profiles & Spaces: spaces are containers on the bar (Hug/Fill, Left/Center/Right), profiles hold their own spaces; profile space pinned first; More always last.
+- Only a space that overflows scrolls, with a thin line and ◀ ▶ arrows. Smart bar and floating island follow the spaces. Old layouts are migrated.
+
+## [2.7.0](releases/v2.7.0) - 2026-12-06
+
+- Extension system (Settings › Extensions): install `.ledgeext` files, turn on/off, uninstall, restore; public SDK and a sample (Tally).
+- New extensions: Downloads (with a Chrome/Edge browser extension), Password Wallet, Secure Notes.
+- Alarms: repeat rules, sounds, full-screen alerts, dismiss challenges, animations.
+- Screen text / Screenshot / Recording: several areas, polygon and free-draw selection, straighten tilted text, capture or record a chosen window or screen.
+- Currency converter rework (sums, pickers, favourites, history, offline rates).
+- Bar sections with position and width; installer 65 MB → 49 MB.
+- Fixes: tool pop-ups closing by themselves; alarm editor bugs; release build failure.
+
 ## [2.6.0_UI1](releases/v2.6.0_UI1) - 2026-12-04
 
 UI-only release (same app and tools as 2.6.0).

@@ -46,3 +46,12 @@ Every instruction given for Ledge, in order, with what was built for it. Times a
 - 2026-12-04 16:50 IST: built 2.4.0 (Keep Awake + Screen ruler).
 - 2026-12-04 17:00 IST: built 2.4.0 (delivered) and 2.5.0 (Screenshot, Screen text OCR, Storage & permissions, General/About additions).
 - 2026-12-04 17:25 IST: built 2.6.0 (Screen recording); the 4-tool instruction is complete (2.4.0–2.6.0).
+- 2026-12-06 09:55 IST: "Development Prompt – Existing Application Improvements and New Features" (bugs, Screen Text, screenshot/recording, currency, alarms, extension system + browser downloads, Password Wallet, Secure Notes, Parallel Space settings, installer size, testing, docs) → Ledge 2.7.0 built (installer 49.3 MB, 1,300 unit tests, 127/127 self-test, restart check).
+
+- 2026-12-06 16:44–17:53 IST: "space" = bar container; 2.7 spaces → profiles; confirmed mockups and answers → built Ledge 2.8.0 (delivered 18:25 IST).
+
+- 2026-12-09 00:04 IST: Hug date space scrolls with seconds (fixed in 2.8.1); tools → extensions (.zip packages, pre-installed vs manual, per-extension README/guides, creation guide, browser-extension folders; no GitHub push until told); wallet security questions; backup file; Google Drive backup/sync; Chrome-like password suggestions; UI redesign after features in a separate thread (_UI version).
+
+- 2026-12-09 01:43–01:48 IST: answers for 2.9: accept .ledgeext and .zip; pre-installed set + a "full" installer with everything; versioned extensions, updates keep data; questions 3 by default, setting for 1 or 2; backup password main, questions with waiting period (3–48 h) then answer again; optional "Google sign-in before export"; one combined Chrome/Edge companion; show forgotten master password after recovery. Built and delivered Ledge 2.9.0.
+
+2026-12-10 00:15–00:27 IST (Ledge 3.0): person approved F1–F4, I1–I6, T1–T6, A1–A7 ("do it your best way"); Q1 = side panel left/right, Q2 = no per-space tool limit, Q3 = Remote Control test OK, Q4 = M1–M9 approved. 01:20 IST v3.0.0_preview1 delivered to Downloads\LS.

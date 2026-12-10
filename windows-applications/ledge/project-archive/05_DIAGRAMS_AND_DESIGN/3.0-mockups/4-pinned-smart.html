@@ -1,0 +1,47 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="base.css">
+<style>
+.sp2{background:#fff;border-radius:12px;padding:12px;margin-bottom:10px;border:1px solid #e3e6ec}
+.sp2 .t{font-weight:600;font-size:14px;margin-bottom:8px}
+.c{display:inline-flex;align-items:center;gap:8px;border-radius:16px;padding:5px 8px 5px 12px;font-size:13px;margin:0 6px 6px 0;background:#f0f2f5}
+.c.pin{background:#e3eefc;color:#0a5cc2;font-weight:600}
+.c .b{width:22px;height:22px;border-radius:11px;display:inline-flex;align-items:center;justify-content:center;font-size:12px;color:#6b7280}
+.c .b.on{background:#0a64c8;color:#fff}
+.leg{font-size:12.5px;color:#4b5160;line-height:1.6;margin-top:6px}
+.barx{display:flex;align-items:center;gap:6px;background:#1f2430;color:#fff;border-radius:10px;padding:8px 12px;font-size:13px;margin:6px 0}
+.barx .g{background:#ffffff1f;border-radius:7px;padding:4px 9px}.barx .s{background:#3b82f633;border:1px dashed #93c5fd;border-radius:7px;padding:4px 9px}
+.pop{background:#fff;border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.15);padding:10px;width:300px;font-size:13px}
+.pop .r{display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:8px}.pop .r:hover{background:#f3f4f7}
+.seg{display:flex;background:#f0f2f5;border-radius:8px;padding:2px;gap:2px;margin-left:auto}.seg span{padding:3px 8px;border-radius:6px;font-size:11.5px;color:#4b5160}.seg span.on{background:#fff;color:#0a5cc2;font-weight:600;box-shadow:0 1px 2px #0002}
+</style></head><body>
+<h1>4 · Pinned or Smart, per tool, per space</h1>
+<div class="sub">My reading of your idea. A tool you put in a space is <b>Smart</b> by default: it shows on the bar only while you use it, then hides again. Click the pin to make it <b>Pinned</b>: always on the bar in that space. ✕ takes it out of the space. "All tools" opens any tool, and a Smart tool appears in <i>its own</i> space while you use it.</div>
+<div class="row">
+ <div class="card" style="width:560px">
+  <div class="ph">Settings › Profiles &amp; spaces <span class="sp"></span></div>
+  <div class="sp2"><div class="t">Tools space</div>
+   <span class="c pin">📋 Clipboard history <span class="b on">📌</span><span class="b">✕</span></span>
+   <span class="c pin">🚀 Launcher <span class="b on">📌</span><span class="b">✕</span></span>
+   <span class="c">🗂 Copy Deck <span class="b">📌</span><span class="b">✕</span></span>
+   <span class="c">📷 Screenshot <span class="b">📌</span><span class="b">✕</span></span>
+  </div>
+  <div class="sp2"><div class="t">Date space</div>
+   <span class="c">⬇ Downloads <span class="b">📌</span><span class="b">✕</span></span>
+   <span class="c pin">🕘 Date and time <span class="b on">📌</span><span class="b">✕</span></span>
+  </div>
+  <div class="leg">Blue chip + filled pin = <b>Pinned</b> (always shown). Grey chip = <b>Smart</b> (shown only while used). The pin sits just before ✕.</div>
+  <div class="lbl">The bar</div>
+  <div class="barx">Normal: <span class="g">📋</span><span class="g">🚀</span> &nbsp;·&nbsp; <span class="g">Thu 10 Dec 17:40</span></div>
+  <div class="barx">While a download runs: <span class="g">📋</span><span class="g">🚀</span> &nbsp;·&nbsp; <span class="s">⬇ 42%</span><span class="g">Thu 10 Dec 17:40</span></div>
+  <div class="leg">Downloads is Smart in the Date space, so it appears there (dashed) while it's in use, then goes away.</div>
+ </div>
+ <div class="card" style="width:430px">
+  <div class="ph">Settings › Home › All tools <span class="sp"></span></div>
+  <div class="tile" style="margin-bottom:10px">⬇ Downloads <small>Open · side panel · <b>▦ Space</b> · settings · on/off</small></div>
+  <div class="leg" style="margin-bottom:8px">"Pin to…" becomes a <b>Space</b> button. It lists every space of every profile, and for each one you pick Pinned, Smart or Not here:</div>
+  <div class="pop">
+   <div class="r">Default › Tools space <div class="seg"><span>Pinned</span><span>Smart</span><span class="on">Not here</span></div></div>
+   <div class="r">Default › Date space <div class="seg"><span>Pinned</span><span class="on">Smart</span><span>Not here</span></div></div>
+   <div class="r">Work › Tools space <div class="seg"><span class="on">Pinned</span><span>Smart</span><span>Not here</span></div></div>
+  </div>
+ </div>
+</div></body></html>
