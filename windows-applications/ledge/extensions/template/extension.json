@@ -1,0 +1,12 @@
+{
+  "id": "myname.mytool",
+  "name": "My tool",
+  "version": "1.0.0",
+  "publisher": "Your name",
+  "description": "What your tool does, in one sentence.",
+  "assembly": "MyName.MyTool.dll",
+  "entry": "MyName.MyTool.MyExtension",
+  "sdk": "1.0",
+  "tools": [ { "id": "mytool", "title": "My tool", "icon": "PuzzleOutline" } ],
+  "permissions": []
+}

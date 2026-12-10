@@ -1,0 +1,21 @@
+{
+  "id": "ledge.recording",
+  "name": "Screen recording",
+  "version": "1.1.0",
+  "publisher": "Ledge",
+  "description": "Record an area, a window or a screen, with sound, pause and resume",
+  "assembly": "Ledge.Tool.Recording.dll",
+  "sdk": "1.0",
+  "kind": "tool",
+  "sills": [
+    "Ledge.App.Ui.RecordingSill"
+  ],
+  "preinstalled": false,
+  "tools": [
+    {
+      "id": "record",
+      "title": "Screen recording",
+      "icon": "RecordRec"
+    }
+  ]
+}

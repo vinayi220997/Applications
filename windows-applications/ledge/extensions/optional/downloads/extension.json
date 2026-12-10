@@ -1,0 +1,22 @@
+{
+  "id": "ledge.downloads",
+  "name": "Browser companion",
+  "version": "1.2.0",
+  "publisher": "Ledge",
+  "description": "Works with the Ledge Companion extension for Chrome and Edge: your downloads in one place (pause, resume, cancel, retry, open, history) and your Password Wallet logins suggested under sign-in boxes.",
+  "assembly": "Ledge.Ext.Downloads.dll",
+  "entry": "Ledge.Ext.Downloads.DownloadsExtension",
+  "sdk": "1.1",
+  "tools": [
+    {
+      "id": "downloads",
+      "title": "Downloads",
+      "icon": "TrayArrowDown"
+    }
+  ],
+  "permissions": [
+    "browser",
+    "files",
+    "secrets"
+  ]
+}

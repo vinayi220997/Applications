@@ -1,0 +1,21 @@
+{
+  "id": "ledge.ruler",
+  "name": "Screen ruler",
+  "version": "1.0.0",
+  "publisher": "Ledge",
+  "description": "A ruler on the screen in px, mm, cm or inches, with markers and calibration",
+  "assembly": "Ledge.Tool.Ruler.dll",
+  "sdk": "1.0",
+  "kind": "tool",
+  "sills": [
+    "Ledge.App.Ui.RulerSill"
+  ],
+  "preinstalled": false,
+  "tools": [
+    {
+      "id": "ruler",
+      "title": "Screen ruler",
+      "icon": "Ruler"
+    }
+  ]
+}
