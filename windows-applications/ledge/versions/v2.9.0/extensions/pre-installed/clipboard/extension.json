@@ -1,0 +1,21 @@
+{
+  "id": "ledge.clipboard",
+  "name": "Clipboard history",
+  "version": "1.0.0",
+  "publisher": "Ledge",
+  "description": "Everything you copied: text, links, colours, pictures and files. Search, pin and paste back",
+  "assembly": "Ledge.Tool.Clipboard.dll",
+  "sdk": "1.0",
+  "kind": "tool",
+  "sills": [
+    "Ledge.App.Ui.ClipboardSill"
+  ],
+  "preinstalled": true,
+  "tools": [
+    {
+      "id": "clipboard",
+      "title": "Clipboard history",
+      "icon": "ClipboardTextClockOutline"
+    }
+  ]
+}

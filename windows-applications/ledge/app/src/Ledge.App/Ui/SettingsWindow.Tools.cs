@@ -125,7 +125,7 @@ public sealed partial class SettingsWindow
     {
         RO.Normalize();
         AppHost.SaveSettings();
-        RulerWindow.Current?.Relayout();
+        ToolHooks.RulerRelayout();
     }
 
     Control RulerPage()
@@ -152,8 +152,8 @@ public sealed partial class SettingsWindow
         }, width: 110);
         hexField.SetValue(AutomationProperties.NameProperty, "Ruler colour");
 
-        var (ppm, source) = RulerWindow.Scale();
-        var show = U.Btn(RulerWindow.Current != null ? "Hide ruler" : "Show ruler", () => { RulerWindow.Toggle(); Navigate("ruler"); }, MaterialIconKind.Ruler);
+        var (ppm, source) = ToolHooks.RulerScale();
+        var show = U.Btn(ToolHooks.RulerOpen() ? "Hide ruler" : "Show ruler", () => { ToolHooks.RulerToggle(); Navigate("ruler"); }, MaterialIconKind.Ruler);
         var clearCal = U.Btn("Clear", () => { RO.CalibratedPxPerMm = 0; RulerChanged(); Navigate("ruler"); });
         clearCal.IsEnabled = RO.CalibratedPxPerMm > 0;
         clearCal.SetValue(AutomationProperties.NameProperty, "Clear ruler calibration");
@@ -210,7 +210,7 @@ public sealed partial class SettingsWindow
         var folder = U.Caption(o.FolderOrDefault);
         var choose = U.BtnAsync("Change…", async () =>
         {
-            var f = await LauncherSill.PickFolder();
+            var f = await ToolHooks.PickFolder();
             if (f == null) return;
             o.Folder = f; Apply(); folder.Text = o.FolderOrDefault;
         }, MaterialIconKind.FolderEditOutline);
@@ -224,6 +224,8 @@ public sealed partial class SettingsWindow
                 Switch(o.ShowPreview, v => o.ShowPreview = v).Also(t => AutomationProperties.SetName(t, "Show screenshot preview"))),
             Card(MaterialIconKind.ContentCopy, "Copy to the clipboard", "Every screenshot is also copied",
                 Switch(o.CopyToClipboard, v => o.CopyToClipboard = v).Also(t => AutomationProperties.SetName(t, "Copy screenshots"))),
+            Card(MaterialIconKind.SelectionMultiple, "Several areas as separate pictures", "Off: one picture, with everything outside the areas left transparent",
+                Switch(o.SeparateAreas, v => o.SeparateAreas = v).Also(t => AutomationProperties.SetName(t, "Separate pictures for several areas"))),
             Header("Saving"),
             Card(MaterialIconKind.ContentSaveOutline, "Save automatically", "Off: saved only when you press Save in the preview",
                 Switch(o.AutoSave, v => o.AutoSave = v).Also(t => AutomationProperties.SetName(t, "Save screenshots automatically"))),
@@ -262,6 +264,11 @@ public sealed partial class SettingsWindow
                 Switch(o.AutoCopy, v => o.AutoCopy = v).Also(t => AutomationProperties.SetName(t, "Copy OCR text automatically"))),
             Card(MaterialIconKind.FormatLineSpacing, "Keep line breaks", "Off: lines of a paragraph are joined into one",
                 Switch(o.KeepLineBreaks, v => o.KeepLineBreaks = v).Also(t => AutomationProperties.SetName(t, "Keep line breaks"))),
+            Header("Tilted and turned text"),
+            Card(MaterialIconKind.FormatRotate90, "Level tilted text", "Find the angle of the lines and straighten them before reading (a 4-point polygon is always straightened)",
+                Switch(o.Straighten, v => o.Straighten = v).Also(t => AutomationProperties.SetName(t, "Level tilted text"))),
+            Card(MaterialIconKind.Rotate3dVariant, "Try sideways and upside-down", "When little text is found, also read the picture turned and keep the best reading",
+                Switch(o.TryRotations, v => o.TryRotations = v).Also(t => AutomationProperties.SetName(t, "Try turned text"))),
             Header("History"),
             Card(MaterialIconKind.History, "Keep history", "Remember the text and its picture, so you can open it or read it again later",
                 Switch(o.KeepHistory, v => o.KeepHistory = v).Also(t => AutomationProperties.SetName(t, "Keep OCR history"))),
@@ -330,7 +337,7 @@ public sealed partial class SettingsWindow
         var folder = U.Caption(o.FolderOrDefault);
         var choose = U.BtnAsync("Change…", async () =>
         {
-            var f = await LauncherSill.PickFolder();
+            var f = await ToolHooks.PickFolder();
             if (f == null) return;
             o.Folder = f; Apply(); folder.Text = o.FolderOrDefault;
         }, MaterialIconKind.FolderEditOutline);

@@ -1,0 +1,22 @@
+{
+  "id": "ledge.wallet",
+  "name": "Password Wallet",
+  "version": "1.1.0",
+  "publisher": "Ledge",
+  "description": "Passwords kept on this PC, encrypted with your master password (AES-256-GCM). Import from Chrome and Edge, search, copy, organise in folders. Locks itself when you're away.",
+  "assembly": "Ledge.Ext.Wallet.dll",
+  "entry": "Ledge.Ext.Wallet.WalletExtension",
+  "sdk": "1.1",
+  "tools": [
+    {
+      "id": "wallet",
+      "title": "Passwords",
+      "icon": "ShieldKeyOutline"
+    }
+  ],
+  "permissions": [
+    "secrets",
+    "clipboard",
+    "files"
+  ]
+}

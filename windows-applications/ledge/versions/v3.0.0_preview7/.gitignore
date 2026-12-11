@@ -1,0 +1,6 @@
+bin/
+obj/
+extensions/packages/
+*/package/
+publish/
+publish-portable/

@@ -1,0 +1,48 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="base.css">
+<style>
+.rowx{display:flex;align-items:center;gap:10px;border-bottom:1px solid #eef0f4;padding:10px 4px;font-size:13.5px}.rowx small{color:#6b7280;display:block;font-size:11.5px}
+.sw{width:36px;height:20px;border-radius:10px;background:#0a64c8;position:relative;flex:none}.sw:after{content:"";position:absolute;right:3px;top:3px;width:14px;height:14px;border-radius:7px;background:#fff}
+.sw.off{background:#c9ced8}.sw.off:after{left:3px;right:auto}
+.tag{font-size:10.5px;border-radius:6px;padding:2px 7px;font-weight:700}.on{background:#dcfce7;color:#166534}.offt{background:#f1f5f9;color:#64748b}.tp{background:#fef3c7;color:#92400e}
+.ck{width:18px;height:18px;border-radius:5px;background:#0a64c8;color:#fff;font-size:12px;display:inline-flex;align-items:center;justify-content:center;flex:none}.ck.no{background:#fff;border:2px solid #c9ced8}
+.r{margin-left:auto;display:flex;gap:10px;align-items:center}
+pre{background:#1f2430;color:#e5e7eb;border-radius:10px;padding:12px;font-size:12px;line-height:1.45;margin:8px 0 0;white-space:pre-wrap}
+</style></head><body>
+<h1>8 · Sync data on or off for each extension, and the export list</h1>
+<div class="sub">Every extension gets a <b>Sync data</b> switch. On means its data goes into exports and backups (file and Google Drive). Off means its data stays only on this PC. The export page lists every extension, whether it's on or off, and whether its data is included, so you can see and change what goes out.</div>
+<div class="row">
+ <div class="card" style="width:470px">
+  <div class="ph">Settings › Extensions › Tasks</div>
+  <div class="rowx">✅ <div>Tasks 1.0.0 <span class="tag tp">third-party</span><small>Ledge · 1.2 MB of data</small></div><div class="r"><span class="tag on">On</span></div></div>
+  <div class="rowx">🔄 <div>Sync data<small>Include this extension's data in exports and backups</small></div><div class="r"><span class="sw"></span></div></div>
+  <div class="rowx">🗑 <div>Data on this PC<small>1.2 MB · Open folder · Delete data</small></div></div>
+  <div class="note">Passwords and keys an extension keeps in Windows' secure store are never exported as plain text, whatever this switch says (same rule as today).</div>
+ </div>
+ <div class="card" style="width:560px">
+  <div class="ph">Settings › Backup &amp; sync › Export</div>
+  <div class="lbl">What goes in this backup</div>
+  <div class="rowx"><span class="ck">✓</span><div>Ledge settings, profiles and spaces<small>Always included</small></div><div class="r">48 KB</div></div>
+  <div class="rowx"><span class="ck">✓</span><div>Clipboard history <span class="tag on">On</span><small>Sync data on</small></div><div class="r">110 KB</div></div>
+  <div class="rowx"><span class="ck">✓</span><div>Tasks <span class="tag on">On</span> <span class="tag tp">third-party</span><small>Sync data on</small></div><div class="r">1.2 MB</div></div>
+  <div class="rowx"><span class="ck">✓</span><div>Password wallet <span class="tag on">On</span><small>Sync data on · stays encrypted</small></div><div class="r">12 KB</div></div>
+  <div class="rowx"><span class="ck no"></span><div>Downloads history <span class="tag on">On</span><small>Sync data off · stays on this PC</small></div><div class="r">8 KB</div></div>
+  <div class="rowx"><span class="ck no"></span><div>Notes <span class="tag offt">Off</span><small>Extension turned off · data kept, not exported</small></div><div class="r">3 KB</div></div>
+  <div class="note">The ticks start from each extension's Sync data switch. You can change them for one export without changing the switch. Total: 1.4 MB.</div>
+ </div>
+ <div class="card" style="width:430px">
+  <div class="ph">For extension makers (developer guide)</div>
+  <div style="font-size:13px;line-height:1.5">Data saved with <b>SaveData</b> is in your extension's own data folder, and that whole folder is what gets exported. There's nothing extra to do, but these help:</div>
+<pre>// extension.json (optional)
+"data": { "sync": true,
+  "description": "Your projects and tasks" }
+
+// code
+if (ctx.SyncData) { /* e.g. keep a
+   smaller history when sync is off */ }
+ctx.SyncDataChanged += on => ...;
+
+// never put secrets in SaveData:
+ctx.SetSecret("token", value);</pre>
+  <div class="note">"sync": false makes Sync data start off (for caches or big files). The person can always turn it on or off. The description is shown in the export list.</div>
+ </div>
+</div></body></html>

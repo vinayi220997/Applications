@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A Ledge tool extension (2.9): the tool's code, compiled against Ledge itself and packed into ledge.performance.ledgeext. -->
+  <PropertyGroup>
+    <AssemblyName>Ledge.Tool.Performance</AssemblyName>
+    <RootNamespace>Ledge.App.Ui</RootNamespace>
+    <ExtensionId>ledge.performance</ExtensionId>
+  </PropertyGroup>
+</Project>

@@ -57,6 +57,7 @@ public static class AppHost
     public static void Init(IPlatform platform)
     {
         Platform = platform;
+        Extensions.ExtensionManager.Prepare();   // extension tools must be known before settings are read
         Settings = LedgeSettings.Load();
         Clipboard = new ClipboardHistory(Settings.ClipboardLimit);
         Launcher = new LauncherStore();
@@ -137,7 +138,7 @@ public static class AppHost
             if (PerfHistory.Count > 60) PerfHistory.RemoveAt(0);
             Pomodoro.Tick();
             Awake.Tick(Platform.GetPowerState());
-            foreach (var r in Reminders.CollectDue()) Ui.ReminderAlert.Show(r);
+            foreach (var r in Reminders.CollectDue()) { if (r.Kind == ReminderKind.Alarm) Ui.AlarmAlertWindow.Show(r); else Ui.ReminderAlert.Show(r); }
             if (_tickCount % 2 == 0 && Settings.EnabledSills.Contains("media")) Media = await Platform.GetMediaAsync();
         }
         catch (Exception ex) { Log.Error("tick", ex); }

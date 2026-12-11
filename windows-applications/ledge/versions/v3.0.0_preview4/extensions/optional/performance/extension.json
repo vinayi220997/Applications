@@ -1,0 +1,21 @@
+{
+  "id": "ledge.performance",
+  "name": "System performance",
+  "version": "1.0.0",
+  "publisher": "Ledge",
+  "description": "CPU, memory and GPU use with one-minute graphs",
+  "assembly": "Ledge.Tool.Performance.dll",
+  "sdk": "1.0",
+  "kind": "tool",
+  "sills": [
+    "Ledge.App.Ui.PerfSill"
+  ],
+  "preinstalled": false,
+  "tools": [
+    {
+      "id": "perf",
+      "title": "System performance",
+      "icon": "Speedometer"
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+<Project>
+  <!-- Shared settings for the extensions that come with Ledge (and a model for your own: see EXTENSIONS.md). -->
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <!-- where the .ledgeext package goes; Ledge.App embeds the ones in BuiltInExtensions -->
+    <ExtensionPackageDir Condition="'$(ExtensionPackageDir)' == ''">$(MSBuildThisFileDirectory)../src/Ledge.App/BuiltInExtensions/</ExtensionPackageDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- provided by Ledge at run time: compile against them, don't copy them -->
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../src/Ledge.Sdk/Ledge.Sdk.csproj" Private="false" ExcludeAssets="runtime" />
+    <PackageReference Include="Avalonia" Version="11.3.23" ExcludeAssets="runtime" PrivateAssets="all" />
+    <PackageReference Include="Material.Icons.Avalonia" Version="2.4.1" ExcludeAssets="runtime" PrivateAssets="all" />
+    <!-- packed straight from the source folder; not copied to bin, so it never clashes in Ledge's publish output -->
+    <None Include="extension.json" />
+  </ItemGroup>
+</Project>

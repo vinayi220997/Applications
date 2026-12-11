@@ -43,12 +43,14 @@ public sealed partial class WindowsPlatform : IPlatform
         _fmtCanInclude = RegisterClipboardFormat("CanIncludeInClipboardHistory");
         _appBarMsg = RegisterWindowMessage("LedgeAppBarMessage");
         _subclass = BarSubclassProc;
+        WatchSession();
     }
 
     IntPtr MessageProc(IntPtr h, uint msg, IntPtr w, IntPtr l)
     {
         if (msg == WM_HOTKEY && _hotkeys.TryGetValue((int)w, out var hk)) { hk(); return IntPtr.Zero; }
         if (msg == WM_CLIPBOARDUPDATE) { ScheduleClipboardRead(); return IntPtr.Zero; }
+        if (SessionMessage(msg, w)) return IntPtr.Zero;
         return DefWindowProc(h, msg, w, l);
     }
 

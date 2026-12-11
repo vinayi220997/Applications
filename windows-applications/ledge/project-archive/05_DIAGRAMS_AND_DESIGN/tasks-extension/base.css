@@ -1,0 +1,12 @@
+*{box-sizing:border-box} body{margin:0;padding:28px;background:#eef0f4;font-family:Inter,"Segoe UI",Roboto,Arial,sans-serif;color:#1b1d22}
+h1{font-size:28px;margin:0 0 6px} .sub{color:#5b6170;font-size:14px;margin-bottom:22px;max-width:1150px;line-height:1.45}
+.row{display:flex;gap:22px;align-items:flex-start} .card{background:#fff;border-radius:14px;box-shadow:0 1px 3px rgba(0,0,0,.08);padding:18px}
+.ph{display:flex;align-items:center;gap:10px;font-weight:600;font-size:17px;margin-bottom:14px}.ph .sp{flex:1}.ic{color:#6b7280;font-size:15px;margin-left:12px}
+.lbl{font-size:11px;letter-spacing:.06em;color:#6b7280;font-weight:600;margin:14px 0 8px;text-transform:uppercase}
+.tabs{display:flex;background:#f0f2f5;border-radius:10px;padding:3px;gap:3px;margin-bottom:14px}.tab{flex:1;text-align:center;padding:7px 0;border-radius:8px;font-size:13px;color:#4b5160}.tab.on{background:#fff;color:#0a5cc2;font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.1)}
+.chip{display:inline-flex;align-items:center;gap:6px;background:#f0f2f5;border-radius:16px;padding:5px 11px;font-size:12.5px;margin:0 6px 6px 0}.chip.acc{background:#e3eefc;color:#0a5cc2;font-weight:600}
+.btn{background:#0a64c8;color:#fff;border-radius:9px;padding:10px;text-align:center;font-weight:600;font-size:14px}.btn.t{background:#e3eefc;color:#0a5cc2}
+.tile{background:#f3f4f7;border-radius:10px;padding:10px;font-size:13px;font-weight:600}.tile small{display:block;font-weight:400;color:#6b7280;font-size:11px;margin-top:2px}.tile.on{background:#e3eefc;outline:2px solid #0a64c8}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.note{font-size:12px;color:#5b6170;margin-top:10px;line-height:1.4}
+.badge{background:#fde68a;color:#7c5a00;border-radius:6px;font-size:10.5px;padding:2px 6px;font-weight:700}

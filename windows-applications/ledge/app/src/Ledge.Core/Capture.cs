@@ -18,6 +18,8 @@ public sealed class ScreenshotOptions
     public bool AutoSave { get; set; } = true;
     public bool CopyToClipboard { get; set; } = true;
     public bool ShowPreview { get; set; } = true;
+    /// <summary>Several separate areas become separate pictures (otherwise one picture with the rest transparent).</summary>
+    public bool SeparateAreas { get; set; }
     /// <summary>Seconds to wait before capturing (0, 3, 5 or 10).</summary>
     public int DelaySeconds { get; set; }
 
@@ -43,6 +45,10 @@ public sealed class OcrOptions
     public int HistoryLimit { get; set; } = 50;
     /// <summary>Keep line breaks as on screen (off: join lines of one paragraph).</summary>
     public bool KeepLineBreaks { get; set; } = true;
+    /// <summary>Level tilted text before reading it (4-point polygons are always straightened with perspective).</summary>
+    public bool Straighten { get; set; } = true;
+    /// <summary>When little text is found, also try the picture turned sideways and upside down.</summary>
+    public bool TryRotations { get; set; } = true;
 
     public void Normalize()
     {

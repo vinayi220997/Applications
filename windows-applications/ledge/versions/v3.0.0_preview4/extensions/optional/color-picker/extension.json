@@ -1,0 +1,21 @@
+{
+  "id": "ledge.colorpicker",
+  "name": "Color picker",
+  "version": "1.0.0",
+  "publisher": "Ledge",
+  "description": "Pick any colour on screen and copy it as HEX, RGB or HSL",
+  "assembly": "Ledge.Tool.ColorPicker.dll",
+  "sdk": "1.0",
+  "kind": "tool",
+  "sills": [
+    "Ledge.App.Ui.ColorSill"
+  ],
+  "preinstalled": false,
+  "tools": [
+    {
+      "id": "color",
+      "title": "Color picker",
+      "icon": "Eyedropper"
+    }
+  ]
+}

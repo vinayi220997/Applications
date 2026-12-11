@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A small third-party style extension: the example in docs/EXTENSIONS.md. Not built into Ledge. -->
+  <PropertyGroup>
+    <AssemblyName>Sample.Tally</AssemblyName>
+    <RootNamespace>Sample.Tally</RootNamespace>
+    <ExtensionId>sample.tally</ExtensionId>
+    <ExtensionPackageDir>$(MSBuildThisFileDirectory)../out/</ExtensionPackageDir>
+  </PropertyGroup>
+</Project>

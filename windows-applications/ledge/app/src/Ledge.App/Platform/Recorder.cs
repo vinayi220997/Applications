@@ -5,7 +5,9 @@ using SkiaSharp;
 
 namespace Ledge.App.Platform;
 
-public sealed record RecordRequest(PixelRect Area, string OutputPath, RecordingOptions Options);
+/// <summary>What to record: a screen area, or (with <paramref name="Window"/>) one window's own pixels, which keep
+/// recording while you work in other windows in front of it. <paramref name="Area"/> is then the window's frame at the start.</summary>
+public sealed record RecordRequest(PixelRect Area, string OutputPath, RecordingOptions Options, IntPtr Window = default);
 
 /// <summary>One screen recording: start, pause, resume, stop (which finishes the file).</summary>
 public interface IScreenRecorder : IDisposable
@@ -63,7 +65,10 @@ public sealed class FfmpegRecorder : IScreenRecorder
         _segments.Add(seg);
         var display = Environment.GetEnvironmentVariable("DISPLAY") ?? ":0";
         var audio = o.DeviceAudio ? "-f lavfi -i sine=frequency=440:sample_rate=48000 " : "";
-        var args = $"-hide_banner -loglevel error -y -f x11grab -draw_mouse {(o.ShowCursor ? 1 : 0)} -framerate {o.Fps} -video_size {a.Width}x{a.Height} -i {display}+{a.X},{a.Y} {audio}" +
+        var input = r.Window != IntPtr.Zero
+            ? $"-window_id {(long)r.Window} -i {display} "   // one window: follows it, even behind others (X stand-in)
+            : $"-video_size {a.Width}x{a.Height} -i {display}+{a.X},{a.Y} ";
+        var args = $"-hide_banner -loglevel error -y -f x11grab -draw_mouse {(o.ShowCursor ? 1 : 0)} -framerate {o.Fps} {input}{audio}" +
                    $"-vf scale={ow}:{oh} -c:v libx264 -preset ultrafast -pix_fmt yuv420p -b:v {RecordingMath.Bitrate(ow, oh, o.Fps, o.Quality)} " +
                    (o.DeviceAudio ? "-c:a aac -b:a 192k -shortest " : "") + $"\"{seg}\"";
         _proc = Process.Start(new ProcessStartInfo("/usr/bin/ffmpeg", args) { RedirectStandardInput = true, RedirectStandardError = true, UseShellExecute = false })!;
@@ -95,7 +100,7 @@ public sealed class FfmpegRecorder : IScreenRecorder
 
     void Grab()
     {
-        try { var f = AppHost.Platform.CaptureScreen(_req!.Area); if (f != null) { _last?.Dispose(); _last = f; } } catch { }
+        try { var f = _req!.Window != IntPtr.Zero ? AppHost.Platform.CaptureWindow(_req.Window) : AppHost.Platform.CaptureScreen(_req.Area); if (f != null) { _last?.Dispose(); _last = f; } } catch { }
     }
 
     public async Task StopAsync()

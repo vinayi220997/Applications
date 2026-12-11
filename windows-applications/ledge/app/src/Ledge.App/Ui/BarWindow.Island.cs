@@ -247,6 +247,7 @@ public sealed partial class BarWindow
         const double ms = 240;
         _moveTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(15), DispatcherPriority.Render, (_, _) =>
         {
+            if (!Island) { StopIslandMotion(); return; }
             var t = Math.Clamp((DateTime.Now - start).TotalMilliseconds / ms, 0, 1);
             var e = 1 - Math.Pow(1 - t, 3);
             SetMorphFrame(new Box(from.X + (to.X - from.X) * e, from.Y + (to.Y - from.Y) * e,
@@ -256,8 +257,16 @@ public sealed partial class BarWindow
         _moveTimer.Start();
     }
 
+    /// <summary>Stops island animations when the bar docks again (2.9.0_UI1 fix: the bar kept the island's 1200 px width).</summary>
+    void StopIslandMotion()
+    {
+        _moveTimer?.Stop();
+        _morphing = false; _placePending = false;
+    }
+
     void SetMorphFrame(Box b, double sc)
     {
+        if (!Island) return;
         Width = Math.Max(1, b.W / sc);
         Height = Math.Max(1, b.H / sc);
         _islandPos = new PixelPoint((int)Math.Round(b.X), (int)Math.Round(b.Y));
@@ -270,7 +279,7 @@ public sealed partial class BarWindow
     {
         var thick = AppHost.Settings.Thickness + 8;
         var wa = screen.WorkingArea; var sc = screen.Scaling;
-        var maxW = wa.Width / sc * 0.9; var maxH = wa.Height / sc * 0.9;
+        var maxW = wa.Width / sc * IslandMaxWidth; var maxH = wa.Height / sc * 0.9;
         if (_expandedSize is { } last && (Vertical ? Math.Abs(last.Width - thick) < 1 : Math.Abs(last.Height - thick) < 1))
             return last;
         double len = 0;
@@ -347,7 +356,7 @@ public sealed partial class BarWindow
             Cursor = new Cursor(StandardCursorType.SizeAll), VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center,
         };
         ToolTip.SetTip(grip, "Drag to move the island");
-        _main.Children.Insert(0, grip);
+        _start.Children.Insert(0, grip);
         Button Small(MaterialIconKind icon, string tip, Action a)
         {
             var b = new Button { Classes = { "bar" }, Content = U.Icon(icon, Math.Max(13, IconSize - 3)), Padding = ItemPadding, Opacity = 0.7 };
@@ -395,6 +404,9 @@ public sealed partial class BarWindow
     static Box ToBox(PixelRect r) => new(r.X, r.Y, r.Width, r.Height);
 
     /// <summary>Sizes the window to the island (or square) and puts it at its saved place. No screen space is reserved.</summary>
+    /// <summary>Longest a horizontal island gets, as a part of the screen width (a vertical one: 90% of the height).</summary>
+    public const double IslandMaxWidth = 0.75;
+
     void DockIsland()
     {
         AppHost.Platform.UndockBar(this); // floating never reserves screen space
@@ -418,7 +430,7 @@ public sealed partial class BarWindow
         else
         {
             Height = thick; MaxHeight = double.PositiveInfinity;
-            MaxWidth = wa.Width / sc * 0.9;
+            MaxWidth = wa.Width / sc * IslandMaxWidth; // 2.8: at most 75% of the screen; a long space scrolls inside
             SizeToContent = SizeToContent.Width;
         }
         _placePending = true;
@@ -509,6 +521,7 @@ public sealed partial class BarWindow
         const double ms = 200;
         _moveTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(15), DispatcherPriority.Render, (_, _) =>
         {
+            if (!Island) { StopIslandMotion(); return; }
             var t = (DateTime.Now - start).TotalMilliseconds / ms;
             var (x, y) = IslandGeometry.Ease(from.X, from.Y, to.X, to.Y, t);
             SetIslandPos(new PixelPoint((int)Math.Round(x), (int)Math.Round(y)));

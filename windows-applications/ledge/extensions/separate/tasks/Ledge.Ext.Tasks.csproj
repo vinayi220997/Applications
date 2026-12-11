@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Tasks: a separate SDK extension (not part of either installer). Built against Ledge.Sdk only, so it keeps
+       working across Ledge versions. Package: out/net8.0/ledge.tasks.ledgeext -->
+  <PropertyGroup>
+    <AssemblyName>Ledge.Ext.Tasks</AssemblyName>
+    <RootNamespace>Ledge.Ext.Tasks</RootNamespace>
+    <ExtensionId>ledge.tasks</ExtensionId>
+    <Version>1.0.0</Version>
+    <ExtensionPackageRoot>$(MSBuildThisFileDirectory)out/</ExtensionPackageRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Ledge.Ext.Tasks.Tests" />
+    <Compile Remove="out/**" />
+    
+  </ItemGroup>
+</Project>

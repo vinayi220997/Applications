@@ -53,12 +53,18 @@ public sealed partial class SettingsWindow : Window
         Icon = App.Bar?.Icon;
 
         AddPage("home", "Home", MaterialIconKind.HomeOutline, HomePage);
+        AddGroup("Ledge");
         AddPage("general", "General", MaterialIconKind.CogOutline, GeneralPage);
-        AddPage("personalization", "Personalization", MaterialIconKind.Brush, PersonalizationPage);
-        AddPage("ai", "AI Models", MaterialIconKind.CreationOutline, AiModelsPage);
+        AddPage("appearance", "Appearance", MaterialIconKind.Palette, AppearancePage);
+        AddPage("personalization", "Bar & panels", MaterialIconKind.DockBottom, PersonalizationPage);
+        AddPage("profiles", "Profiles & spaces", MaterialIconKind.Layers, ProfilesPage);
+        AddPage("extensions", "Extensions", MaterialIconKind.PuzzleOutline, ExtensionsPage);
+        AddGroup("Data & privacy");
+        AddPage("backup", "Backup & sync", MaterialIconKind.BackupRestore, BackupPage);
         AddPage("storage", "Storage & permissions", MaterialIconKind.Harddisk, StoragePage);
+        AddPage("ai", "AI Models", MaterialIconKind.CreationOutline, AiModelsPage);
         AddPage("about", "About & support", MaterialIconKind.InformationOutline, AboutPage);
-        _nav.Children.Add(new TextBlock { Text = "Tools", FontSize = 12, FontWeight = FontWeight.SemiBold, Margin = new Thickness(16, 14, 0, 6) }.Also(t => t.Classes.Add("secondary")));
+        AddGroup("Tools");
         AddPage("clipboard", "Clipboard history", MaterialIconKind.ClipboardTextClockOutline, ClipboardPage);
         AddPage("deck", "Copy Deck", MaterialIconKind.CardsOutline, DeckPage);
         AddPage("selection", "Selected text", MaterialIconKind.FormatTextVariant, SelectionPage);
@@ -114,7 +120,7 @@ public sealed partial class SettingsWindow : Window
         var searchHost = new Panel { Children = { _search, _searchPopup } };
         DockPanel.SetDock(searchHost, Avalonia.Controls.Dock.Top);
         navHost.Children.Add(searchHost);
-        navHost.Children.Add(new ScrollViewer { Content = _nav, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Padding = new Thickness(0, 0, 0, 8) });
+        navHost.Children.Add(new ScrollViewer { Content = new Border { Child = _nav, Padding = new Thickness(0, 0, 0, 8) }, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
 
         // content layer: lighter surface over Mica with a hairline edge and a rounded top-left corner, like WinUI's NavigationView
         _layer = new Border
@@ -176,8 +182,8 @@ public sealed partial class SettingsWindow : Window
         var icon = new Image { Width = 16, Height = 16, Margin = new Thickness(6, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
         try { icon.Source = new Avalonia.Media.Imaging.Bitmap(Avalonia.Platform.AssetLoader.Open(new Uri("avares://Ledge/Assets/ledge.png"))); }
         catch { icon.IsVisible = false; }
-        _titleText = new TextBlock { Text = "Settings", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
-        var version = new TextBlock { Text = AppHost.Version, FontSize = 12, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center }.Also(t => t.Classes.Add("secondary"));
+        _titleText = new TextBlock { Text = "Settings", FontSize = Ty.X(12), VerticalAlignment = VerticalAlignment.Center };
+        var version = new TextBlock { Text = AppHost.Version, FontSize = Ty.X(12), Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center }.Also(t => t.Classes.Add("secondary"));
         var bar = new Border
         {
             Height = TitleBarHeight, Background = Brushes.Transparent,
@@ -219,6 +225,9 @@ public sealed partial class SettingsWindow : Window
         try { Navigate(_history.Pop()); } finally { _goingBack = false; }
     }
 
+    /// <summary>A small caps group label in the sidebar (Ledge, Data &amp; privacy, Tools).</summary>
+    void AddGroup(string title) => _nav.Children.Add(new TextBlock { Text = title.ToUpperInvariant(), Classes = { "label" }, Margin = new Thickness(14, 14, 0, 4) });
+
     void AddPage(string id, string title, MaterialIconKind icon, Func<Control> build)
     {
         // WinUI NavigationViewItem: a 3×16 accent pill on the left of the selected item, 16 px icon, 14 px text
@@ -226,7 +235,7 @@ public sealed partial class SettingsWindow : Window
             .Res(Border.BackgroundProperty, "LedgeAccentIndicator");
         var iconCtl = U.Icon(icon, 16);
         iconCtl.Margin = new Thickness(13, 0, 14, 0);
-        var text = new TextBlock { Text = title, FontSize = 14, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        var text = new TextBlock { Text = title, FontSize = Ty.X(13.5), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         var row = new DockPanel { Children = { pill, iconCtl, text } };
         DockPanel.SetDock(pill, Avalonia.Controls.Dock.Left);
         DockPanel.SetDock(iconCtl, Avalonia.Controls.Dock.Left);
@@ -254,7 +263,7 @@ public sealed partial class SettingsWindow : Window
         Control body;
         try { body = page.Build(); }
         catch (Exception ex) { Log.Error("settings page " + id, ex); body = U.Text("This page failed to open: " + ex.Message); }
-        var header = new TextBlock { Text = page.Title, FontSize = 28, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 0, 0, 16) };
+        var header = new TextBlock { Text = page.Title, FontSize = Ty.Display, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 0, 0, 16) };
         var content = new StackPanel { Margin = new Thickness(36, 28, 36, 36), Spacing = 4, MaxWidth = 1000, Children = { header, body } };
         _content.Content = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = Motion.In(content, 0, 16) };
     }
@@ -287,12 +296,12 @@ public sealed partial class SettingsWindow : Window
         LastSearch = SettingsSearch.Find(SearchIndex(), q, 10);
         _searchResults.Children.Clear();
         if (q.Trim().Length == 0) { _searchPopup.IsOpen = false; return; }
-        if (LastSearch.Count == 0) _searchResults.Children.Add(new TextBlock { Text = "No results. Try other words.", Margin = new Thickness(12, 10), FontSize = 13 }.Also(t => t.Classes.Add("secondary")));
+        if (LastSearch.Count == 0) _searchResults.Children.Add(new TextBlock { Text = "No results. Try other words.", Margin = new Thickness(12, 10), FontSize = Ty.X(13) }.Also(t => t.Classes.Add("secondary")));
         foreach (var r in LastSearch)
         {
-            var lines = U.Col(0, new TextBlock { Text = r.Title, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis });
+            var lines = U.Col(0, new TextBlock { Text = r.Title, FontSize = Ty.X(13), TextTrimming = TextTrimming.CharacterEllipsis });
             var where = r.Title == r.PageTitle ? "Settings page" : string.IsNullOrEmpty(r.Section) ? r.PageTitle : $"{r.PageTitle} › {r.Section}";
-            lines.Children.Add(new TextBlock { Text = where, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis }.Also(t => t.Classes.Add("secondary")));
+            lines.Children.Add(new TextBlock { Text = where, FontSize = Ty.X(11), TextTrimming = TextTrimming.CharacterEllipsis }.Also(t => t.Classes.Add("secondary")));
             var b = new Button { Classes = { "nav" }, Content = lines, Padding = new Thickness(12, 6), HorizontalAlignment = HorizontalAlignment.Stretch };
             var target = r;
             b.Click += (_, _) => GoTo(target);
@@ -312,8 +321,9 @@ public sealed partial class SettingsWindow : Window
             var card = _content.GetLogicalDescendants<Border>().FirstOrDefault(b => b.Classes.Contains("settingscard") && b.Tag as string == r.Title);
             if (card == null) return;
             card.BringIntoView();
-            card.Res(Border.BorderBrushProperty, "LedgeAccentBrush");
-            DispatcherTimer.RunOnce(() => card.Res(Border.BorderBrushProperty, "LedgeCardStroke"), TimeSpan.FromSeconds(1.6));
+            card.BorderThickness = new Thickness(2);
+            card.Res(Border.BorderBrushProperty, "LedgeAccent");
+            DispatcherTimer.RunOnce(() => { card.BorderThickness = new Thickness(0); card.Res(Border.BorderBrushProperty, "LedgeCardStroke"); }, TimeSpan.FromSeconds(1.6));
         }, DispatcherPriority.Background);
     }
 
@@ -328,19 +338,21 @@ public sealed partial class SettingsWindow : Window
     static Control Header(string text)
     {
         if (_collect != null) _collectPage = (_collectPage.Id, _collectPage.Title, text);
-        return new TextBlock { Text = text, FontSize = 14, FontWeight = FontWeight.SemiBold, Margin = new Thickness(1, 22, 0, 6) };
+        return new TextBlock { Text = text, FontSize = Ty.Subtitle, FontWeight = FontWeight.SemiBold, Margin = new Thickness(2, 22, 0, 6) };
     }
 
     /// <summary>One settings row (WinUI SettingsCard): icon, title, description, and the control on the right.</summary>
     static Control Card(MaterialIconKind icon, string title, string description, Control? control)
     {
         _collect?.Add(new SettingsSearchEntry(_collectPage.Id, _collectPage.Title, title, description ?? "", _collectPage.Section));
-        var text = U.Col(1, new TextBlock { Text = title, FontSize = 14, TextWrapping = TextWrapping.Wrap });
-        if (!string.IsNullOrEmpty(description)) text.Children.Add(new TextBlock { Text = description, FontSize = 12, TextWrapping = TextWrapping.Wrap }.Also(t => t.Classes.Add("secondary")));
+        var text = U.Col(1, new TextBlock { Text = title, FontSize = Ty.X(14), TextWrapping = TextWrapping.Wrap });
+        if (!string.IsNullOrEmpty(description)) text.Children.Add(new TextBlock { Text = description, FontSize = Ty.Caption, TextWrapping = TextWrapping.Wrap }.Also(t => t.Classes.Add("secondary")));
         text.VerticalAlignment = VerticalAlignment.Center;
-        var iconCtl = U.Icon(icon, 20);
-        iconCtl.Margin = new Thickness(2, 0, 18, 0);
-        iconCtl.VerticalAlignment = VerticalAlignment.Center;
+        var glyph = U.Icon(icon, 18);
+        glyph.HorizontalAlignment = HorizontalAlignment.Center;
+        glyph.Res(TemplatedControl.ForegroundProperty, "LedgeAccent");
+        var iconCtl = new Border { Width = 34, Height = 34, CornerRadius = new CornerRadius(9), Child = glyph, Margin = new Thickness(0, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center }
+            .Res(Border.BackgroundProperty, "LedgeAccentSoftFill");
         var row = new DockPanel { MinHeight = 40 };
         DockPanel.SetDock(iconCtl, Avalonia.Controls.Dock.Left);
         row.Children.Add(iconCtl);
@@ -410,8 +422,6 @@ public sealed partial class SettingsWindow : Window
     Control GeneralPage() => U.Col(6,
         Card(MaterialIconKind.Power, "Start Ledge with Windows", "Start Ledge automatically after you sign in to your computer",
             Switch(S.StartWithWindows, v => S.StartWithWindows = v)),
-        Card(MaterialIconKind.ThemeLightDark, "App theme", "Light, dark, or follow Windows",
-            Choice(new[] { "Use Windows setting", "Dark", "Light" }, (int)S.Theme, i => S.Theme = (ThemeMode)i)),
         Card(MaterialIconKind.Translate, "Language", "Ledge is in English. Other languages aren't available yet", null),
         Card(MaterialIconKind.DockWindow, "Settings opens on", "Home, or the page you used last",
             Choice(new[] { "Home", "Last page used" }, S.SettingsOpenLastPage ? 1 : 0, i => S.SettingsOpenLastPage = i == 1).Also(c => Avalonia.Automation.AutomationProperties.SetName(c, "Settings opens on"))),
@@ -492,12 +502,8 @@ public sealed partial class SettingsWindow : Window
         int[] sizes = { 26, 30, 40 };
         var sizeIndex = Array.FindIndex(sizes, x => x >= S.Thickness);
         return U.Col(6,
-            Card(MaterialIconKind.ThemeLightDark, "App theme", "Select which app theme to display",
-                Choice(new[] { "Use system settings", "Dark", "Light" }, (int)S.Theme, i => S.Theme = (ThemeMode)i)),
-            Card(MaterialIconKind.Palette, "Accent colour", "Used for switches, buttons, the selected page and the bar's highlights. Follows Windows unless you pick one",
-                AccentPicker()),
-            Card(MaterialIconKind.Blur, "Backdrop style", "Select the background style for the bar",
-                Choice(new[] { "Same as taskbar", "Acrylic", "Solid" }, (int)S.Backdrop, i => S.Backdrop = (Backdrop)i)),
+            Card(MaterialIconKind.Palette, "Theme, colours and text size", "Light or dark, colour themes, accent, density, corners and glass are in Appearance",
+                U.Btn("Open Appearance", () => Navigate("appearance"), MaterialIconKind.ArrowRight)),
             Card(MaterialIconKind.RoundedCorner, "Corner style", S.Floating ? "Corner roundness of the floating island" : "Select the corner style for the bar",
                 Choice(new[] { "Flat", "Rounded" }, (int)S.Style, i => S.Style = (BarStyle)i)),
             Card(MaterialIconKind.DockBottom, "Bar position", "Dock the bar to a screen edge, or make it a floating island you can move anywhere",
@@ -537,11 +543,8 @@ public sealed partial class SettingsWindow : Window
                 Number(S.ClipboardVisibleMinutes, 0, 1440, v => S.ClipboardVisibleMinutes = v, 5)),
             Card(MaterialIconKind.Pound, "Copied items on the bar", "Most items in the strip. Scroll it sideways with the mouse wheel",
                 Number(S.ClipboardItemsOnBar, 0, 20, v => S.ClipboardItemsOnBar = v)),
-            Card(MaterialIconKind.Animation, "Animations", "Subtle motion when tools and copied items come and go",
-                Switch(S.Animations, v => S.Animations = v)),
             Header("Bar content"),
-            Card(MaterialIconKind.FormatAlignCenter, "Center tools", S.Floating ? "Not used while floating: the island is exactly as long as its tools" : "Align the tools to the start or the center of the bar",
-                Switch(S.CenterTools, v => S.CenterTools = v).Also(t => t.IsEnabled = !S.Floating)),
+            ProfilesCard(),
             Card(MaterialIconKind.ViewGridOutline, "Show the all-tools button", "The grid button at the start of the bar. Win+Ctrl+[Num] still works without it",
                 Switch(S.ShowToolsButton, v => S.ShowToolsButton = v)),
             Card(MaterialIconKind.DotsHorizontal, "Show More button", "Display the More (…) button to access settings. When hidden, right-click an empty spot on the bar",
@@ -711,7 +714,7 @@ public sealed partial class SettingsWindow : Window
             var items = store.Decks.Sum(d => d.Items.Count);
             usage.Text = $"{store.Decks.Count} deck{(store.Decks.Count == 1 ? "" : "s")}, {items} item{(items == 1 ? "" : "s")}, {Mb(used)} of {S.DeckMaxStorageMb} MB used." +
                          (store.StorageNearlyFull ? " Storage is nearly full: clear decks you no longer need." : "");
-            if (store.StorageNearlyFull) usage.Foreground = new SolidColorBrush(Color.Parse("#D13438")); else usage.ClearValue(TextBlock.ForegroundProperty);
+            if (store.StorageNearlyFull) usage.Foreground = Win11.Brush("LedgeDanger"); else usage.ClearValue(TextBlock.ForegroundProperty);
         }
         ShowUsage();
 
@@ -853,6 +856,9 @@ public sealed partial class SettingsWindow : Window
     Control AboutPage() => U.Col(6,
         Card(MaterialIconKind.InformationOutline, "Ledge " + AppHost.Version, "A dockable command bar for Windows", null),
         Header("What's new"),
+        U.Text("2.9 • Every tool is an extension with its own version: 8 come with Ledge, the rest install from a .ledgeext or .zip file (or use the full installer). Password Wallet security questions (3 questions, 1 to 3 right answers, a 3 to 48 hour waiting period, then answer again and see your master password). Backup & sync: one encrypted backup file that restores on any PC, with your password or security questions, and Google Drive upload, restore and share-link restore. Ledge Companion for Chrome and Edge suggests your wallet logins under sign-in boxes and offers to save new ones."),
+        U.Text("2.8 • Profiles and spaces: a profile is your own bar layout. Each profile has its own spaces (containers for tools and the date), each Hug or Fill with its tools Left, Center or Right, and the whole panel Left, Center or Right. The profile space sits first and switches profiles; More (…) is always last. A space with too many tools scrolls inside itself with a thin line and small arrows. Each tool once per profile (setting, on by default). Floating island up to 75% of the screen width."),
+        U.Text("2.7 • Extensions: install, turn off and uninstall add-ons from Settings › Extensions. Comes with Downloads (live Chrome and Edge downloads), Password Wallet (encrypted, master password, auto-lock, Chrome/Edge import) and Secure Notes. Spaces: switch between sets of tools on the bar. Bar sections: place the tools and the date Left, Center or Right, Hug or Fill; a section with more buttons than room scrolls. Alarms: full-screen alarm with snooze, several times a day and animations. A smaller installer."),
         U.Text("1.5 • Smart bar: tools you use come to the front, with a line showing the time left, then go back to All tools. Copied items stay on the bar for a set time in a strip you scroll sideways. Cleaner popups with actions on hover, a compact header and Fluent styling. Every timer is in Personalization › Smart bar.\n1.4 • Copy Deck: collect several copies and paste them all in order."),
         U.Text("• Settings rebuilt with a sidebar and cards that apply instantly.\n• Thin bar that sits on the taskbar, with clipboard items as chips, an all-tools button and a More (…) menu.\n• Backdrop and corner styles, centered tools, compact clipboard mode, favourite currencies list.\n• Win+Ctrl+[Num] keyboard navigation and screenshot & recording protection."),
         Header("About"),

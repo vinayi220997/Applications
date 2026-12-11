@@ -1,0 +1,21 @@
+{
+  "id": "ledge.copydeck",
+  "name": "Copy Deck",
+  "version": "1.0.0",
+  "publisher": "Ledge",
+  "description": "Collect several copies and paste them one after another",
+  "assembly": "Ledge.Tool.CopyDeck.dll",
+  "sdk": "1.0",
+  "kind": "tool",
+  "sills": [
+    "Ledge.App.Ui.CopyDeckSill"
+  ],
+  "preinstalled": false,
+  "tools": [
+    {
+      "id": "deck",
+      "title": "Copy Deck",
+      "icon": "CardsOutline"
+    }
+  ]
+}

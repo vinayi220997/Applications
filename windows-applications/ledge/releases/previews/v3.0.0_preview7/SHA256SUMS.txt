@@ -1,0 +1,3 @@
+8a46e52c2ad9b02760e5eda32db87a2e870acec82c411650abb4801bdc251a69  Ledge-Setup-3.0.0_preview7.exe
+93a453ccff3fcdbba8edac1bc7662708e42b8178751eb1e3aa9bfa0ba9519839  Ledge-Setup-3.0.0_preview7-full.exe
+7bcd5c8cfda9b103420125158b8bf93fcb748408b92f3be10a9e943a04509ed0  Ledge-3.0.0_preview7-portable-full.zip

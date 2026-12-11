@@ -3,8 +3,8 @@
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>2.6.0</Version>
-    <InformationalVersion>2.6.0_UI1</InformationalVersion>
+    <Version>2.9.0</Version>
+    <InformationalVersion>2.9.0_UI1</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Company>Ledge</Company>
     <Product>Ledge</Product>

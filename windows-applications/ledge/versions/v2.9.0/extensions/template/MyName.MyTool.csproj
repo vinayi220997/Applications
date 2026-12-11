@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Copy this folder to start your own extension. Rename the files, then change AssemblyName, RootNamespace and
+       ExtensionId here and "id", "assembly", "entry" in extension.json. `dotnet build` makes the package. -->
+  <PropertyGroup>
+    <AssemblyName>MyName.MyTool</AssemblyName>
+    <RootNamespace>MyName.MyTool</RootNamespace>
+    <ExtensionId>myname.mytool</ExtensionId>
+    <ExtensionPackageRoot>$(MSBuildThisFileDirectory)out/</ExtensionPackageRoot>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,21 @@
+{
+  "id": "ledge.devtools",
+  "name": "Developer tools",
+  "version": "1.0.0",
+  "publisher": "Ledge",
+  "description": "JSON, YAML, XML, Base64, URL/HTML encoding, hashes, GUIDs, Unix time",
+  "assembly": "Ledge.Tool.DeveloperTools.dll",
+  "sdk": "1.0",
+  "kind": "tool",
+  "sills": [
+    "Ledge.App.Ui.DevToolsSill"
+  ],
+  "preinstalled": false,
+  "tools": [
+    {
+      "id": "devtools",
+      "title": "Developer tools",
+      "icon": "CodeBraces"
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "id": "ledge.files",
+  "name": "File tools",
+  "version": "1.0.0",
+  "publisher": "Ledge",
+  "description": "Zip, PDF and text-file tools for files you drop",
+  "assembly": "Ledge.Tool.Files.dll",
+  "sdk": "1.0",
+  "kind": "tool",
+  "sills": [
+    "Ledge.App.Ui.FilesSill"
+  ],
+  "preinstalled": false,
+  "tools": [
+    {
+      "id": "files",
+      "title": "File tools",
+      "icon": "FolderZipOutline"
+    }
+  ]
+}

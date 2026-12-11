@@ -28,6 +28,16 @@ public static class SelfTest
     /// <summary>LEDGE_SELFTEST_ONLY="word|word" runs only the steps whose names contain one of the words (for quick reruns).</summary>
     static readonly string[] Only = (Environment.GetEnvironmentVariable("LEDGE_SELFTEST_ONLY") ?? "").Split('|', StringSplitOptions.RemoveEmptyEntries);
 
+    // Tools are extensions since 2.9, so the self-test reaches their classes by name.
+    static Type ToolType(string name) =>
+        Extensions.ExtensionManager.All.SelectMany(e => e.NativeSills).Select(x => x.GetType().Assembly).Distinct()
+            .Select(a => a.GetTypes().FirstOrDefault(t => t.Name == name)).FirstOrDefault(t => t != null)
+        ?? throw new InvalidOperationException($"tool class {name} isn't loaded (is its extension installed?)");
+    static object? ToolGet(string type, string member) =>
+        ToolType(type).GetProperty(member, System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetValue(null);
+    static object? ToolCall(string type, string method, params object[] args) =>
+        ToolType(type).GetMethod(method, System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.Invoke(null, args);
+
     static async Task Step(string name, Func<Task<string>> f)
     {
         if (Only.Length > 0 && !Only.Any(o => name.Contains(o, StringComparison.OrdinalIgnoreCase))) return;
@@ -195,9 +205,8 @@ public static class SelfTest
                 var host = bar.ShowPanel(sill.Id) ?? throw new InvalidOperationException("no panel");
                 await Delay(900);
                 var failed = host.GetLogicalDescendants<TextBlock>().FirstOrDefault(t => t.Text?.StartsWith("This panel failed to open") == true);
-                Shot(host, Path.Combine(outDir, $"panel-{sill.Id}.png"));
-                bar.OpenFlyout?.Hide();
-                await Delay(200);
+                try { Shot(host, Path.Combine(outDir, $"panel-{sill.Id.Replace(':', '-').Replace('/', '-')}.png")); }
+                finally { bar.OpenFlyout?.Hide(); await Delay(200); }
                 if (failed != null) throw new InvalidOperationException(failed.Text);
                 return "opened and rendered";
             });
@@ -272,10 +281,16 @@ public static class SelfTest
             bar.OpenFlyout?.Hide();
             await Delay(300);
             bar.ArrangeActive();
+            if (bar.ActiveTools.Count == 0)
+            {
+                // run on its own (no panels opened before): use a tool that's not in a space
+                var loose = bar.Sills.Select(x => x.Id).FirstOrDefault(id => AppHost.Settings.EnabledSills.Contains(id) && !AppHost.Settings.IsKept(id));
+                if (loose != null) { bar.ShowPanel(loose); await Delay(500); bar.OpenFlyout?.Hide(); await Delay(400); }
+            }
             var front = bar.ActiveTools.ToList();
             if (front.Count == 0) throw new InvalidOperationException("no tools in front after opening every panel");
             if (front.Count > AppHost.Settings.MaxActiveTools) throw new InvalidOperationException($"{front.Count} tools in front, cap is {AppHost.Settings.MaxActiveTools}");
-            if (front.Any(AppHost.Settings.PinnedSills.Contains)) throw new InvalidOperationException("a kept tool was duplicated in front");
+            if (front.Any(AppHost.Settings.IsKept)) throw new InvalidOperationException("a kept tool was duplicated in front");
             await Delay(700);
             Shot((Visual)bar.Content!, Path.Combine(outDir, "bar-smart-in-use.png"));
             return "in front: " + string.Join(", ", front);
@@ -301,13 +316,17 @@ public static class SelfTest
         });
         await Step("smart bar: keep on bar toggle", async () =>
         {
+            var was = AppHost.Settings.IsKept("color");
             BarWindow.TogglePinned("color");
             await Delay(400);
-            var kept = AppHost.Settings.PinnedSills.Contains("color") && !App.Bar!.ActiveTools.Contains("color");
+            var flipped = AppHost.Settings.IsKept("color") != was;
+            var notDup = !AppHost.Settings.IsKept("color") || !App.Bar!.ActiveTools.Contains("color");
             BarWindow.TogglePinned("color");
             await Delay(400);
-            if (!kept) throw new InvalidOperationException("pinning did not move the tool");
-            return "pinned and unpinned";
+            if (!flipped) throw new InvalidOperationException("keep on bar did not change the profile");
+            if (!notDup) throw new InvalidOperationException("kept tool also shown in front");
+            if (AppHost.Settings.IsKept("color") != was) throw new InvalidOperationException("toggling back did not restore it");
+            return (was ? "taken off and put back" : "kept and released") + " in the profile";
         });
         foreach (var variant in new[] { Avalonia.Styling.ThemeVariant.Light, Avalonia.Styling.ThemeVariant.Dark })
         {
@@ -2012,11 +2031,11 @@ public static class SelfTest
             store.AddItem(g, LaunchItem.ForTool("units", "Units"));
             store.AddItem(g, LaunchItem.ForTool("units", "Units"));
             store.AddItem(g, LaunchItem.ForTool("calendar", "Calendar"));
-            var n = LauncherSill.OpenAll(g);
+            var n = ToolHooks.OpenGroup!(g);
             await Delay(900);
             var sp = SidePanelWindow.Current ?? throw new InvalidOperationException("tools didn't open");
             if (n != 2 || sp.Tabs.Count(t => t == "units") != 1 || !sp.Tabs.Contains("calendar")) throw new InvalidOperationException($"opened {n}: " + string.Join(",", sp.Tabs));
-            LauncherSill.OpenAll(g); await Delay(400);
+            ToolHooks.OpenGroup!(g); await Delay(400);
             if (sp.Tabs.Count(t => t == "units") != 1) throw new InvalidOperationException("opened twice");
             sp.CloseTab("units"); sp.CloseTab("calendar");
             store.RemoveGroup(g);
@@ -2090,7 +2109,7 @@ public static class SelfTest
             A.Stop();
             var host = bar.ShowPanel("awake") ?? throw new InvalidOperationException("no panel");
             await Delay(800);
-            var panel = KeepAwakeSill.LastPanel ?? throw new InvalidOperationException("no Keep Awake panel");
+            dynamic panel = ToolGet("KeepAwakeSill", "LastPanel") ?? throw new InvalidOperationException("no Keep Awake panel");
             var notes = new List<string>();
             async Task Click(Control c) { if (!await RealClick(c, 350)) notes.Add("simulated " + Avalonia.Automation.AutomationProperties.GetName(c)); }
             await Click(Named<Avalonia.Controls.Primitives.ToggleButton>(host, "Mode Timed"));
@@ -2179,21 +2198,21 @@ public static class SelfTest
         await Step("screen ruler: open from the panel, real drag to move, stretch and turn, pointer readout, marker, keys, units, calibration, settings page", async () =>
         {
             var fp = AppHost.Platform as FallbackPlatform;
-            RulerWindow.Current?.Close();
+            (ToolGet("RulerWindow", "Current") as Window)?.Close();
             var savedR = System.Text.Json.JsonSerializer.Serialize(AppHost.Settings.Ruler);
             AppHost.Settings.Ruler = new RulerOptions { X = 600, Y = 300, Length = 600, Thickness = 64 };
             var host = bar.ShowPanel("ruler") ?? throw new InvalidOperationException("no panel");
             await Delay(700);
             var notes = new List<string>();
             if (!await RealClick(Named<Button>(host, "Show ruler"), 700)) notes.Add("simulated Show");
-            var w = RulerWindow.Current ?? throw new InvalidOperationException("ruler didn't open");
+            dynamic w = ToolGet("RulerWindow", "Current") ?? throw new InvalidOperationException("ruler didn't open");
             bar.OpenFlyout?.Hide();
             await Delay(500);
             var o = AppHost.Settings.Ruler;
             var sc = w.RenderScaling;
             Point Local(double u, double v) { var p = w.FromRuler(u, v); return new Point((p.X - w.Position.X) / sc, (p.Y - w.Position.Y) / sc); }
             // keys go to the window under the pointer here (no window manager), so point at the ruler first
-            async Task KeyOnRuler(string key) { var p = w.PointToScreen(Local(o.Length / 3.0, o.Thickness / 2.0)); await Xdo($"mousemove --sync {p.X} {p.Y} sleep 0.1 key {key}"); }
+            async Task KeyOnRuler(string key) { var p = ((Window)w).PointToScreen(Local(o.Length / 3.0, o.Thickness / 2.0)); await Xdo($"mousemove --sync {p.X} {p.Y} sleep 0.1 key {key}"); }
             if (fp?.LastShape is { Length: 4 } shape && (Math.Abs(shape[1].X - shape[0].X) is < 598 or > 602 || Math.Abs(shape[3].Y - shape[0].Y) is < 62 or > 66))
                 throw new InvalidOperationException("window shape " + string.Join(" ", shape));
             Shot((Control)w.Content!, Path.Combine(outDir, "ruler-px.png"));
@@ -2215,7 +2234,7 @@ public static class SelfTest
             Shot((Control)w.Content!, Path.Combine(outDir, "ruler-vertical.png"));
             // pointer readout and a marker by a click
             var at = Local(300, 30);
-            var sp = w.PointToScreen(at);
+            var sp = ((Window)w).PointToScreen(at);
             await Xdo($"mousemove --sync {sp.X + 3} {sp.Y} sleep 0.05 mousemove --sync {sp.X} {sp.Y}");
             await Delay(200);
             if (OperatingSystem.IsLinux() && w.Hover is not { } hv) throw new InvalidOperationException("no pointer readout");
@@ -2237,7 +2256,7 @@ public static class SelfTest
             Named<NumericUpDown>(host, "Length").Value = 342;
             Named<ComboBox>(host, "Calibration object").SelectedIndex = 0;
             if (!await RealClick(Named<Button>(host, "Calibrate"), 400)) notes.Add("simulated Calibrate");
-            if (Math.Abs(o.CalibratedPxPerMm - 342 / 85.6) > 0.01 || !RulerWindow.Scale().Source.Contains("calibration")) throw new InvalidOperationException("calibrate: " + o.CalibratedPxPerMm);
+            if (Math.Abs(o.CalibratedPxPerMm - 342 / 85.6) > 0.01 || !((string)((dynamic)ToolCall("RulerWindow", "Scale")!).Item2).Contains("calibration")) throw new InvalidOperationException("calibrate: " + o.CalibratedPxPerMm);
             var calibrated = o.CalibratedPxPerMm;
             Shot(host, Path.Combine(outDir, "panel-ruler.png"));
             await RealClick(Named<Button>(host, "Clear calibration"), 400);
@@ -2264,7 +2283,7 @@ public static class SelfTest
             await KeyOnRuler("Escape");
             if (w.Marker != null) { w.SetMarker(null); notes.Add("Esc not delivered"); }
             await KeyOnRuler("Escape");
-            if (RulerWindow.Current != null) { RulerWindow.Current.Close(); notes.Add("Esc close not delivered"); }
+            if (ToolGet("RulerWindow", "Current") is Window rw) { rw.Close(); notes.Add("Esc close not delivered"); }
             AppHost.Settings.Ruler = System.Text.Json.JsonSerializer.Deserialize<RulerOptions>(savedR)!; AppHost.SaveSettings();
             return $"opened; window shaped to the ruler; moved by drag; stretched to {600 + 150 * sc:0} px with the 0 end fixed; turned to 90° with the grip; readout and marker; R/U keys; mm ticks; calibrated {calibrated:0.###} px/mm from a bank card and cleared; numbers off, blue, 60% opacity, reset; Esc closed it"
                 + (notes.Count > 0 ? "; " + string.Join(", ", notes) : "; all real input");
@@ -2292,7 +2311,9 @@ public static class SelfTest
             await Delay(400);
             var sc = ov.RenderScaling;
             var from = new Point((a.X - ov.Position.X) / sc, (a.Y - ov.Position.Y) / sc);
-            return await RealDrag(ov, from, (b.X - a.X) / sc, (b.Y - a.Y) / sc);
+            if (!await RealDrag(ov, from, (b.X - a.X) / sc, (b.Y - a.Y) / sc)) return false;
+            if (AreaOverlay.Current == ov) await RealClick(Named<Button>((Control)ov.Content!, "Done selecting"), 300);   // adjustable: OK finishes
+            return true;
         }
 
         await Step("screenshot: real clicks Area → drag on the frozen screen → saved, copied, preview; Copy, Delete; full screen; JPEG; gallery; save later; Esc cancels", async () =>
@@ -2357,7 +2378,7 @@ public static class SelfTest
                 await Delay(400);
                 var pt = ov.PointToScreen(new Point(400, 400));
                 await Xdo($"mousemove --sync {pt.X} {pt.Y} sleep 0.1 key Escape");
-                if (AreaOverlay.Current != null) { ov.Finish(null); notes.Add("Esc not delivered"); }
+                if (AreaOverlay.Current != null) { ov.Finish((PixelRect?)null); notes.Add("Esc not delivered"); }
                 await Delay(500);
                 if (Screenshots.List(folder).Count != before || CapturePreviewWindow.Last != null) throw new InvalidOperationException("Esc didn't cancel");
                 // gallery: lists both files, a click opens one
@@ -2613,6 +2634,962 @@ public static class SelfTest
         });
 
         // ---- platform layer
+        // ---------------------------------------------------------------- 2.7 selection tools, capture modes
+        Window RotatedText(string text, double angle, int x, int y, int w = 760, int h = 520, double size = 40)
+        {
+            var tb = new TextBlock { Text = text, FontSize = size, Foreground = Avalonia.Media.Brushes.Black, FontWeight = Avalonia.Media.FontWeight.SemiBold,
+                RenderTransform = new Avalonia.Media.RotateTransform(angle), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
+            var win = new Window { SystemDecorations = SystemDecorations.None, Width = w, Height = h, Position = new PixelPoint(x, y), Background = Avalonia.Media.Brushes.White, Topmost = true, Content = new Grid { Background = Avalonia.Media.Brushes.White, Children = { tb } } };
+            win.Show();
+            win.Tag = tb;
+            return win;
+        }
+        PixelPoint ScreenOf(Visual v, Point p) => v.PointToScreen(p);
+        async Task LassoOnScreen(IEnumerable<PixelPoint> pts, string? key = null)
+        {
+            var list = pts.ToList();
+            var args = $"mousemove --sync {list[0].X} {list[0].Y} sleep 0.05 " + (key != null ? $"keydown {key} " : "") + "mousedown 1 sleep 0.05 ";
+            foreach (var p in list.Skip(1)) args += $"mousemove --sync {p.X} {p.Y} sleep 0.01 ";
+            args += "mouseup 1" + (key != null ? $" keyup {key}" : "");
+            await Xdo(args);
+        }
+        async Task ClickOnScreen(PixelPoint p, bool dbl = false) => await Xdo($"mousemove --sync {p.X} {p.Y} sleep 0.05 click {(dbl ? "--repeat 2 --delay 80 " : "")}1");
+
+        await Step("2.7 selection tools: several areas with Shift/Alt (add, subtract), move a handle, undo; one picture with the rest transparent; separate pictures", async () =>
+        {
+            var saved = System.Text.Json.JsonSerializer.Serialize(AppHost.Settings.Screenshot);
+            var o = AppHost.Settings.Screenshot;
+            var folder = Path.Combine(outDir, "shots27"); if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            o.Folder = folder; o.Format = ImageFormat.Png; o.DelaySeconds = 0; o.AutoSave = true; o.CopyToClipboard = false; o.ShowPreview = false; o.SeparateAreas = false;
+            var scene = TestScene(new[] { "Selection test" }, 300, 200);
+            await Delay(700);
+            var notes = new List<string>();
+            try
+            {
+                var task = CaptureService.TakeScreenshotAsync(CaptureKind.Multiple, 0);
+                var ov = await WaitFor(() => AreaOverlay.Current) ?? throw new InvalidOperationException("no overlay");
+                await Delay(500);
+                if (ov.Mode != SelectMode.Add) throw new InvalidOperationException("several areas should start in Add mode");
+                await RealDrag(ov, new Point(320, 210), 200, 120);                // area 1: 200×120
+                await RealDrag(ov, new Point(700, 210), 100, 100);                // area 2: 100×100
+                await RealDrag(ov, new Point(340, 230), 40, 40, "alt");          // cut a 40×40 hole in area 1
+                if (ov.Shapes.Count != 3 || ov.Shapes[2].Op != SelOp.Subtract) throw new InvalidOperationException($"shapes: {string.Join(",", ov.Shapes.Select(x => x.Op))}");
+                // adjust: grab area 2's bottom-right handle (it is the chosen shape? choose it by clicking inside first)
+                ov.SetMode(SelectMode.New);
+                await RealDrag(ov, new Point(750, 260), 0, 0);                    // click inside area 2: chooses it
+                await RealDrag(ov, new Point(800, 310), 40, 20);                  // drag its corner handle → 140×120
+                var ext2 = ov.Shapes.First(x => x.Points.Any(p => p.X >= 700)).Extent();
+                if (Math.Abs(ext2.R - ext2.X - 140) > 2 || Math.Abs(ext2.B - ext2.Y - 120) > 2) throw new InvalidOperationException($"handle: {ext2}");
+                // undo the resize, then redo it by hand
+                ov.Focus(); var pt = ov.PointToScreen(new Point(900, 600));
+                await Xdo($"mousemove --sync {pt.X} {pt.Y} sleep 0.1 key ctrl+z");
+                var ext3 = ov.Shapes.First(x => x.Points.Any(p => p.X >= 700)).Extent();
+                if (Math.Abs(ext3.R - ext3.X - 100) > 2) notes.Add("Ctrl+Z not delivered (undo checked directly)");
+                if (Math.Abs(ext3.R - ext3.X - 100) > 2) { ov.Undo(); ext3 = ov.Shapes.First(x => x.Points.Any(p => p.X >= 700)).Extent(); }
+                if (Math.Abs(ext3.R - ext3.X - 100) > 2) throw new InvalidOperationException("undo");
+                Shot((Control)ov.Content!, Path.Combine(outDir, "select-several.png"));
+                await RealClick(Named<Button>((Control)ov.Content!, "Done selecting"), 300);
+                var file = await task ?? throw new InvalidOperationException("nothing saved");
+                using (var bmp = SkiaSharp.SKBitmap.Decode(file))
+                {
+                    // extent 320..800 × 210..330
+                    if (Math.Abs(bmp.Width - 480) > 3 || Math.Abs(bmp.Height - 120) > 3) throw new InvalidOperationException($"size {bmp.Width}×{bmp.Height}");
+                    if (bmp.GetPixel(10, 10).Alpha != 255) throw new InvalidOperationException("area 1 missing");
+                    if (bmp.GetPixel(40, 40).Alpha != 0) throw new InvalidOperationException("hole not cut");
+                    if (bmp.GetPixel(300, 60).Alpha != 0) throw new InvalidOperationException("gap between areas not transparent");
+                    if (bmp.GetPixel(420, 50).Alpha != 255) throw new InvalidOperationException("area 2 missing");
+                }
+                // separate pictures
+                o.SeparateAreas = true;
+                var before = Screenshots.List(folder).Count;
+                task = CaptureService.TakeScreenshotAsync(CaptureKind.Multiple, 0);
+                ov = await WaitFor(() => AreaOverlay.Current) ?? throw new InvalidOperationException("no overlay (2)");
+                await Delay(500);
+                await RealDrag(ov, new Point(320, 210), 200, 120);
+                await RealDrag(ov, new Point(700, 210), 100, 100);
+                await RealClick(Named<Button>((Control)ov.Content!, "Done selecting"), 300);
+                await task;
+                var after = Screenshots.List(folder);
+                if (after.Count - before != 2) throw new InvalidOperationException($"{after.Count - before} pictures for 2 areas");
+                return "Add mode, Alt-drag cut a hole, corner handle resized, undo; one 480×120 picture with hole and gap transparent; 2 separate pictures" + (notes.Count > 0 ? "; " + string.Join(", ", notes) : "");
+            }
+            finally
+            {
+                scene.Close();
+                AppHost.Settings.Screenshot = System.Text.Json.JsonSerializer.Deserialize<ScreenshotOptions>(saved)!; AppHost.Settings.Save();
+            }
+        });
+
+        await Step("2.7 screen text: text at 45° read through a 4-point polygon (straightened); 12° text read through free draw (levelled); upside-down text turned", async () =>
+        {
+            var savedO = System.Text.Json.JsonSerializer.Serialize(AppHost.Settings.Ocr);
+            var o = AppHost.Settings.Ocr;
+            var eng = CaptureService.Languages().FirstOrDefault(l => l.Tag is "eng" or "en-US")?.Tag ?? "";
+            o.Language = eng; o.AutoCopy = false; o.KeepHistory = true; o.Straighten = true; o.TryRotations = true;
+            var notes = new List<string>();
+            var win = RotatedText("PARCEL 4471 SHIPPED", -45, 200, 150);
+            await Delay(900);
+            try
+            {
+                var tb = (TextBlock)win.Tag!;
+                var b = tb.Bounds;
+                // the text's own corners after rotation, starting at its top-left and going along it
+                var corners = new[] { new Point(-6, -6), new Point(b.Width + 6, -6), new Point(b.Width + 6, b.Height + 6), new Point(-6, b.Height + 6) }.Select(p => ScreenOf(tb, p)).ToList();
+                var last0 = ScreenTextWindow.Last;
+                var task = CaptureService.ExtractFromScreenAsync(CaptureKind.Polygon);
+                var ov = await WaitFor(() => AreaOverlay.Current) ?? throw new InvalidOperationException("no overlay");
+                await Delay(500);
+                foreach (var c in corners) await ClickOnScreen(c);
+                await ClickOnScreen(corners[0]);   // clicking the first point closes the polygon
+                if (ov.Shapes.Count != 1 || ov.Shapes[0].Points.Count != 4) throw new InvalidOperationException($"polygon: {ov.Shapes.Count} shapes, {ov.Shapes.FirstOrDefault()?.Points.Count} points");
+                Shot((Control)ov.Content!, Path.Combine(outDir, "select-polygon-45.png"));
+                await RealClick(Named<Button>((Control)ov.Content!, "Done selecting"), 300);
+                await task;
+                var w = ScreenTextWindow.Last; if (w == null || w == last0) throw new InvalidOperationException("no result");
+                if (!w.Text.Replace(" ", "").Contains("PARCEL4471", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("45° read: " + w.Text);
+                notes.Add("45°: " + w.Text.Trim().Replace("\n", " "));
+                Shot((Control)w.Content!, Path.Combine(outDir, "ocr-45.png"));
+                w.Close(); win.Close(); await Delay(300);
+
+                // free draw around text tilted 12°
+                win = RotatedText("Meeting moved to Thursday", 12, 200, 150);
+                await Delay(900);
+                tb = (TextBlock)win.Tag!; b = tb.Bounds;
+                var centre = ScreenOf(tb, new Point(b.Width / 2, b.Height / 2));
+                var loop = Enumerable.Range(0, 48).Select(i => { var t = i * Math.PI * 2 / 47; return new PixelPoint(centre.X + (int)(b.Width * 0.62 * Math.Cos(t)), centre.Y + (int)(b.Width * 0.22 * Math.Sin(t))); });
+                task = CaptureService.ExtractFromScreenAsync(CaptureKind.FreeDraw);
+                ov = await WaitFor(() => AreaOverlay.Current) ?? throw new InvalidOperationException("no overlay (lasso)");
+                await Delay(500);
+                await LassoOnScreen(loop);
+                if (ov.Shapes.Count != 1 || ov.Shapes[0].Kind != SelShapeKind.Lasso) throw new InvalidOperationException("lasso not made");
+                Shot((Control)ov.Content!, Path.Combine(outDir, "select-lasso.png"));
+                await RealClick(Named<Button>((Control)ov.Content!, "Done selecting"), 300);
+                await task;
+                w = ScreenTextWindow.Last!;
+                if (!w.Text.Contains("Thursday", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("12° read: " + w.Text);
+                notes.Add("12° lasso: " + w.Text.Trim().Replace("\n", " ") + $" ({w.Entry.Source})");
+                w.Close(); win.Close(); await Delay(300);
+
+                // upside down
+                win = RotatedText("INVOICE 2026", 180, 200, 150, 760, 300, 48);
+                await Delay(900);
+                task = CaptureService.ExtractFromScreenAsync(CaptureKind.Area);
+                ov = await WaitFor(() => AreaOverlay.Current) ?? throw new InvalidOperationException("no overlay (180)");
+                await DragOnOverlay(ov, new PixelPoint(210, 160), new PixelPoint(950, 440));
+                await task;
+                w = ScreenTextWindow.Last!;
+                if (!w.Text.Contains("INVOICE", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("upside-down read: " + w.Text);
+                notes.Add("180°: " + w.Text.Trim());
+                w.Close();
+                return string.Join("; ", notes);
+            }
+            finally
+            {
+                win.Close();
+                AppHost.Settings.Ocr = System.Text.Json.JsonSerializer.Deserialize<OcrOptions>(savedO)!; AppHost.Settings.Save();
+            }
+        });
+
+        await Step("2.7 window and screen: pick another app's window (screenshot from the window itself), pick a screen; record that window while another window covers it", async () =>
+        {
+            var saved = System.Text.Json.JsonSerializer.Serialize(AppHost.Settings.Screenshot);
+            var savedR = System.Text.Json.JsonSerializer.Serialize(AppHost.Settings.Recording);
+            var o = AppHost.Settings.Screenshot;
+            var folder = Path.Combine(outDir, "shots27w"); if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            o.Folder = folder; o.Format = ImageFormat.Png; o.DelaySeconds = 0; o.AutoSave = true; o.CopyToClipboard = false; o.ShowPreview = false; o.SeparateAreas = false;
+            if (!File.Exists("/usr/bin/xterm")) return "xterm not installed: skipped";
+            var xtInfo = new System.Diagnostics.ProcessStartInfo("/usr/bin/xterm") { UseShellExecute = false };
+            foreach (var a in new[] { "-T", "LedgeWindowTarget", "-geometry", "70x16+640+420", "-bg", "navy", "-fg", "yellow", "-e", "sh", "-c", "while true; do date +%T.%N; sleep 0.1; done" }) xtInfo.ArgumentList.Add(a);
+            using var xt = System.Diagnostics.Process.Start(xtInfo)!;
+            var notes = new List<string>();
+            try
+            {
+                WindowInfo? target = null;
+                for (var t = 0; t < 40 && target == null; t++) { await Delay(250); target = AppHost.Platform.VisibleWindows().FirstOrDefault(w => w.Title == "LedgeWindowTarget"); }
+                if (target == null) throw new InvalidOperationException("xterm window not listed");
+                var tb = target.Bounds;
+                // screenshot of the window, picked by hovering and clicking
+                var task = CaptureService.TakeScreenshotAsync(CaptureKind.Window, 0);
+                var ov = await WaitFor(() => AreaOverlay.Current) ?? throw new InvalidOperationException("no overlay");
+                await Delay(500);
+                await Xdo($"mousemove --sync {tb.X + 30} {tb.Y + 30} sleep 0.2 mousemove --sync {tb.X + 40} {tb.Y + 40}");
+                Shot((Control)ov.Content!, Path.Combine(outDir, "select-window-hover.png"));
+                await ClickOnScreen(new PixelPoint(tb.X + 40, tb.Y + 40));
+                var res = ov.CurrentResult() ?? throw new InvalidOperationException("window not selected");
+                if (res.Window?.Title != "LedgeWindowTarget") throw new InvalidOperationException("picked: " + res.Window?.Title);
+                await RealClick(Named<Button>((Control)ov.Content!, "Done selecting"), 300);
+                var file = await task ?? throw new InvalidOperationException("not saved");
+                using (var bmp = SkiaSharp.SKBitmap.Decode(file))
+                {
+                    if (Math.Abs(bmp.Width - tb.Width) > 2 || Math.Abs(bmp.Height - tb.Height) > 2) throw new InvalidOperationException($"window shot {bmp.Width}×{bmp.Height}, window {tb.Width}×{tb.Height}");
+                    var c = bmp.GetPixel(bmp.Width - 8, bmp.Height - 8);
+                    if (c.Blue < 80 || c.Red > 60) notes.Add("corner colour " + c);
+                }
+                notes.Add($"window {tb.Width}×{tb.Height} captured");
+                // a screen
+                task = CaptureService.TakeScreenshotAsync(CaptureKind.Monitor, 0);
+                ov = await WaitFor(() => AreaOverlay.Current) ?? throw new InvalidOperationException("no overlay (screen)");
+                await Delay(400);
+                await ClickOnScreen(new PixelPoint(100, 600));
+                await RealClick(Named<Button>((Control)ov.Content!, "Done selecting"), 300);
+                file = await task ?? throw new InvalidOperationException("screen not saved");
+                var scr = App.Bar!.Screens.All[0].Bounds;
+                using (var bmp = SkiaSharp.SKBitmap.Decode(file)) if (bmp.Width != scr.Width || bmp.Height != scr.Height) throw new InvalidOperationException($"screen shot {bmp.Width}×{bmp.Height}");
+                notes.Add($"screen {scr.Width}×{scr.Height}");
+                // record the window while a Ledge window covers part of it
+                var r = AppHost.Settings.Recording;
+                r.Folder = Path.Combine(outDir, "rec27"); r.Countdown = false; r.ShowPreview = false; r.ShowIndicator = false; r.Microphone = false; r.DeviceAudio = false;
+                var start = RecordingService.StartAsync(CaptureKind.Window);
+                ov = await WaitFor(() => AreaOverlay.Current) ?? throw new InvalidOperationException("no overlay (record)");
+                await Delay(500);
+                await Xdo($"mousemove --sync {tb.X + 50} {tb.Y + 50}");
+                await ClickOnScreen(new PixelPoint(tb.X + 50, tb.Y + 50));
+                await RealClick(Named<Button>((Control)ov.Content!, "Done selecting"), 300);
+                if (!await start) throw new InvalidOperationException("recording didn't start");
+                var cover = TestScene(new[] { "Working in front" }, tb.X - 20, tb.Y + 20);
+                await Delay(2500);
+                var path = await RecordingService.StopAsync() ?? throw new InvalidOperationException("no video");
+                cover.Close();
+                var (dur, vw, vh, _) = Probe(path);
+                if (Math.Abs(vw - (tb.Width & ~1)) > 2 || Math.Abs(vh - (tb.Height & ~1)) > 2) throw new InvalidOperationException($"video {vw}×{vh}, window {tb.Width}×{tb.Height}");
+                notes.Add($"window recording {vw}×{vh}, {dur:0.0} s");
+                return string.Join("; ", notes);
+            }
+            finally
+            {
+                try { xt.Kill(); } catch { }
+                AppHost.Settings.Screenshot = System.Text.Json.JsonSerializer.Deserialize<ScreenshotOptions>(saved)!;
+                AppHost.Settings.Recording = System.Text.Json.JsonSerializer.Deserialize<RecordingOptions>(savedR)!; AppHost.Settings.Save();
+            }
+        });
+
+        await Step("2.7 currency converter: typed amount with k and sums, searchable pickers, swap, rate both ways, favourites, history, offline refresh, errors", async () =>
+        {
+            var dir = Path.Combine(AppPaths.DataDir, "rates"); Directory.CreateDirectory(dir);
+            var usd = new Dictionary<string, double> { ["inr"] = 93.03886865, ["eur"] = 0.92359085, ["gbp"] = 0.79, ["jpy"] = 155.2, ["usd"] = 1 };
+            foreach (var b in usd.Keys)
+                JsonStore.Save(Path.Combine(dir, b + ".json"), new CurrencyService.RateTable { Base = b, Date = "2026-12-05", Fetched = DateTime.Now.AddHours(-3), Rates = usd.ToDictionary(kv => kv.Key, kv => kv.Value / usd[b]) });
+            var savedC = System.Text.Json.JsonSerializer.Serialize(AppHost.Settings.Currency);
+            var savedFav = AppHost.Settings.FavoriteCurrencies.ToList();
+            AppHost.Settings.Currency = new CurrencyOptions { From = "usd", To = "inr", Amount = "1" };
+            AppHost.Settings.FavoriteCurrencies = new() { "eur", "gbp", "jpy" };
+            ((dynamic)ToolGet("CurrencySill", "History")!).Clear();
+            var notes = new List<string>();
+            try
+            {
+                var host = bar.ShowPanel("currency") ?? throw new InvalidOperationException("no panel");
+                await Delay(1200);
+                dynamic p = ToolGet("CurrencySill", "LastPanel")!; await (Task)p.Busy;
+                if (!p.ResultText.Contains("93.04 INR")) throw new InvalidOperationException("1 USD: " + p.ResultText + " / " + p.ErrorText);
+                var amount = Named<TextBox>(host, "Currency amount");
+                await RealClick(amount, 200);
+                await Xdo("key ctrl+a type --delay 40 2.5k");
+                await Delay(400); await p.Busy;
+                if (!p.ResultText.Contains("232,597.17 INR")) throw new InvalidOperationException("2.5k: " + p.ResultText);
+                if (!host.GetLogicalDescendants<TextBlock>().Any(t => t.Text?.Contains("1 USD = 93.0389 INR") == true && t.Text.Contains("1 INR = 0.010748 USD"))) throw new InvalidOperationException("rate line");
+                var favs = host.GetLogicalDescendants<Button>().Count(b => Avalonia.Automation.AutomationProperties.GetName(b)?.StartsWith("Favourite ") == true);
+                if (favs != 3) throw new InvalidOperationException($"{favs} favourites");
+                Shot(host, Path.Combine(outDir, "panel-currency.png"));
+                // sums
+                await RealClick(amount, 200); await Xdo("key ctrl+a type --delay 40 100+25*2"); await Delay(400); await p.Busy;
+                if (!p.ResultText.StartsWith("150.00 USD")) throw new InvalidOperationException("sum: " + p.ResultText);
+                await Xdo("key Return"); await Delay(200);
+                if (((IEnumerable<dynamic>)((dynamic)ToolGet("CurrencySill", "History")!).Items).FirstOrDefault()?.Amount != 150.0) throw new InvalidOperationException("Enter didn't add to history");
+                // swap
+                await RealClick(Named<Button>(host, "Swap currencies"), 400); await p.Busy;
+                if (!p.ResultText.Contains("150.00 INR =") || !p.ResultText.EndsWith("USD")) throw new InvalidOperationException("swap: " + p.ResultText);
+                // picker by name
+                var to = Named<AutoCompleteBox>(host, "To currency");
+                await RealClick(to, 200); await Xdo("key ctrl+a type --delay 40 Euro"); await Xdo("key Return"); await Delay(500); await p.Busy;
+                if (!p.ResultText.EndsWith("EUR")) throw new InvalidOperationException("picker by name: " + p.ResultText + " " + p.ErrorText);
+                // yen without decimals
+                await RealClick(to, 200); await Xdo("key ctrl+a type --delay 40 JPY"); await Xdo("key Return"); await Delay(500); await p.Busy;
+                if (!System.Text.RegularExpressions.Regex.IsMatch(p.ResultText, @"= \d+ JPY$")) throw new InvalidOperationException("yen: " + p.ResultText);
+                // error: unknown currency, bad amount
+                await RealClick(to, 200); await Xdo("key ctrl+a type --delay 40 zzq"); await Xdo("key Return"); await Delay(400);
+                if (!p.ErrorText.Contains("isn't a currency")) throw new InvalidOperationException("unknown currency error: " + p.ErrorText);
+                await RealClick(amount, 200); await Xdo("key ctrl+a type --delay 40 5/0"); for (var t = 0; t < 30 && amount.Text != "5/0"; t++) await Delay(100);
+                if (amount.Text != "5/0") { notes.Add($"xdotool typed '{amount.Text}' for 5/0, set directly"); amount.Text = "5/0"; }
+                await Delay(200); await p.Busy;
+                if (!p.ErrorText.Contains("division by zero")) throw new InvalidOperationException("bad amount error: " + p.ErrorText + $" | amount='{amount.Text}' to='{to.Text}' focus={TopLevel.GetTopLevel(host)?.FocusManager?.GetFocusedElement()}");
+                await RealClick(amount, 200); await Xdo("key ctrl+a type --delay 40 10"); await Delay(400); await p.Busy;
+                // refresh with no internet for these sources here: saved rates are kept and it says so
+                await RealClick(Named<Button>(host, "Refresh rates"), 200);
+                for (var t = 0; t < 300 && !p.InfoText.Contains("offline") && !p.InfoText.Contains("just now"); t++) await Delay(100);
+                notes.Add(p.InfoText.Contains("offline") ? "refresh offline → saved rates kept" : "refresh downloaded fresh rates");
+                // history restores
+                var hist = host.GetLogicalDescendants<Button>().FirstOrDefault(b => Avalonia.Automation.AutomationProperties.GetName(b) == "History USD INR") ?? throw new InvalidOperationException("history row");
+                await RealClick(hist, 400); await p.Busy;
+                if (!p.ResultText.StartsWith("150.00 USD") || !p.ResultText.EndsWith("INR")) throw new InvalidOperationException("history click: " + p.ResultText);
+                if (bar.OpenFlyout == null) throw new InvalidOperationException("popup closed during use");
+                return "1 USD = 93.04 INR; 2.5k → 232,597.17 INR; 100+25*2 = 150; Enter → history; swap; picker by name (Euro) and code (JPY, no decimals); unknown currency and 5/0 explained; " + string.Join(", ", notes) + "; history click restored; popup stayed open";
+            }
+            finally
+            {
+                bar.OpenFlyout?.Hide();
+                AppHost.Settings.Currency = System.Text.Json.JsonSerializer.Deserialize<CurrencyOptions>(savedC)!; AppHost.Settings.FavoriteCurrencies = savedFav; AppHost.Settings.Save();
+            }
+        });
+
+        await Step("2.7 alarms: editor, several times a day, test buttons, full-screen alarm with a sum, snooze limit, action animations, Lottie and fallback", async () =>
+        {
+            var notes = new List<string>();
+            var before = AppHost.Reminders.Reminders.Select(r => r.Id).ToHashSet();
+            var lottie = Path.Combine(outDir, "spin.json");
+            File.WriteAllText(lottie, "{\"v\":\"5.7.4\",\"fr\":30,\"ip\":0,\"op\":30,\"w\":100,\"h\":100,\"nm\":\"spin\",\"ddd\":0,\"assets\":[],\"layers\":[{\"ddd\":0,\"ind\":1,\"ty\":4,\"nm\":\"box\",\"sr\":1,\"ks\":{\"o\":{\"a\":0,\"k\":100},\"r\":{\"a\":1,\"k\":[{\"t\":0,\"s\":[0],\"i\":{\"x\":[0.5],\"y\":[0.5]},\"o\":{\"x\":[0.5],\"y\":[0.5]}},{\"t\":30,\"s\":[360]}]},\"p\":{\"a\":0,\"k\":[50,50,0]},\"a\":{\"a\":0,\"k\":[0,0,0]},\"s\":{\"a\":0,\"k\":[100,100,100]}},\"ao\":0,\"shapes\":[{\"ty\":\"rc\",\"d\":1,\"s\":{\"a\":0,\"k\":[50,50]},\"p\":{\"a\":0,\"k\":[0,0]},\"r\":{\"a\":0,\"k\":6},\"nm\":\"r\"},{\"ty\":\"fl\",\"c\":{\"a\":0,\"k\":[0.95,0.25,0.4,1]},\"o\":{\"a\":0,\"k\":100},\"r\":1,\"nm\":\"f\"}],\"ip\":0,\"op\":30,\"st\":0,\"bm\":0}]}");
+            var bad = Path.Combine(outDir, "not-lottie.json"); File.WriteAllText(bad, "{\"hello\":1}");
+            try
+            {
+                // ---- Lottie loads; a broken file falls back to a built-in animation with a reason
+                var lv = LottieView.TryLoad(lottie, out var why) ?? throw new InvalidOperationException("Lottie didn't load: " + why);
+                if (Math.Abs(lv.DurationSeconds - 1) > 0.05) throw new InvalidOperationException("Lottie duration " + lv.DurationSeconds);
+                AnimatedHost.Make(new TextBlock(), AlarmAnimation.Lottie, bad, out var fb);
+                if (fb == null || !fb.Contains("built-in")) throw new InvalidOperationException("no fallback note for a bad file");
+                notes.Add("Lottie 1.0 s loaded; bad file → \"" + fb + "\"");
+
+                // ---- editor: name, two times, weekdays, test buttons
+                var ed = AlarmEditorWindow.Open();
+                ed.ExpandAll();
+                await Delay(800);
+                var text = Named<TextBox>(ed, "Alarm text");
+                await RealClick(text, 200); text.Text = "Take medicine";
+                var newTime = Named<TextBox>(ed, "New time");
+                foreach (var t in new[] { "8:30", "8pm" })
+                {
+                    await RealClick(newTime, 150); newTime.Text = t; await Xdo("key Return"); await Delay(250);
+                }
+                Named<ComboBox>(ed, "Repeat").SelectedIndex = (int)RepeatKind.Weekdays; await Delay(200);
+                var upcoming = ed.GetLogicalDescendants<TextBlock>().FirstOrDefault(t => t.Text?.StartsWith("Weekdays") == true)?.Text ?? throw new InvalidOperationException("no schedule preview");
+                if (!upcoming.Contains("08:30") || !upcoming.Contains("20:00")) throw new InvalidOperationException("preview: " + upcoming);
+                notes.Add("preview \"" + upcoming[..Math.Min(70, upcoming.Length)] + "…\"");
+                Named<ComboBox>(ed, "Sound").SelectedIndex = 2;
+                var testSound = Named<Button>(ed, "Test sound");
+                (ed.Content as ScrollViewer)?.ScrollToEnd(); await Delay(300);
+                await RealClick(testSound, 300);
+                if (FallbackPlatform.LastSound is not { } snd || !snd.File.EndsWith(".wav") || !FallbackPlatform.SoundPlaying) throw new InvalidOperationException("test sound: " + ed.LastTestNote);
+                await RealClick(testSound, 200);
+                if (FallbackPlatform.SoundPlaying) throw new InvalidOperationException("test sound didn't stop");
+                notes.Add("test sound played " + Path.GetFileName(FallbackPlatform.LastSound!.Value.File) + " and stopped");
+                var vib = FallbackPlatform.VibrateRequests;
+                await RealClick(Named<Button>(ed, "Test vibration"), 200);
+                if (FallbackPlatform.VibrateRequests != vib + 1 || !ed.LastTestNote.Contains("vibration")) throw new InvalidOperationException("vibration: " + ed.LastTestNote);
+                await RealClick(Named<Button>(ed, "Test notification"), 600);
+                var pv = AlarmAlertWindow.Last ?? throw new InvalidOperationException("no notification preview");
+                if (!pv.Preview || pv.WindowState == WindowState.FullScreen) throw new InvalidOperationException("notification preview style");
+                Shot(pv, Path.Combine(outDir, "alarm-preview-popup.png"));
+                pv.Act(AlarmAction.Cancel); await Delay(300);
+                (ed.Content as ScrollViewer)?.ScrollToEnd(); await Delay(200);
+                await RealClick(Named<Button>(ed, "Save alarm"), 600);
+                if (!ed.Saved) throw new InvalidOperationException("not saved: " + string.Join(" ", ed.GetLogicalDescendants<TextBlock>().Select(t => t.Text).Where(t => t?.Length > 0).TakeLast(3)));
+                var made = AppHost.Reminders.Reminders.FirstOrDefault(r => !before.Contains(r.Id) && r.Kind == ReminderKind.Alarm) ?? throw new InvalidOperationException("alarm not stored");
+                if (made.Text != "Take medicine" || made.Schedule!.Times.Count != 3 || !made.Schedule.Times.Contains("20:00") || made.Alert?.Sound != AlarmSounds.All[2].Id) throw new InvalidOperationException($"stored: {made.Text} {made.Schedule?.Describe()} {made.Alert?.Sound}");
+                if (made.Due.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday) throw new InvalidOperationException("weekday alarm due on " + made.Due);
+                notes.Add($"saved, next {made.Due:ddd HH:mm}");
+
+                // ---- panel lists it with a toggle
+                var host = bar.ShowPanel("reminder") ?? throw new InvalidOperationException("no reminder panel");
+                await Delay(1300);
+                await RealClick(Named<Button>(host, "Alarms tab"), 400);   // UI1: alarms have their own tab
+                var toggle = Named<ToggleSwitch>(host, "Alarm on Take medicine");
+                await RealClick(toggle, 300);
+                if (made.Enabled) throw new InvalidOperationException("toggle didn't turn it off");
+                await RealClick(Named<ToggleSwitch>(host, "Alarm on Take medicine"), 300);
+                if (!made.Enabled) throw new InvalidOperationException("toggle didn't turn it back on");
+                Shot(host, Path.Combine(outDir, "panel-reminders-alarms.png"));
+                bar.OpenFlyout?.Hide(); await Delay(300);
+                notes.Add("panel toggle off/on");
+
+                // ---- it rings: full screen, sum to dismiss, one snooze allowed, success animation is the Lottie file
+                made.Alert!.Style = AlertStyle.FullScreen; made.Alert.Challenge = DismissChallenge.Math; made.Alert.MaxSnoozes = 1;
+                made.Alert.OnSuccess.Animation = AlarmAnimation.Lottie; made.Alert.OnSuccess.LottieFile = lottie;
+                made.Alert.OnSnooze.Animation = AlarmAnimation.Lottie; made.Alert.OnSnooze.LottieFile = bad;
+                made.Due = DateTime.Now.AddSeconds(-1); made.Occurrence = made.Due; made.Fired = false;
+                for (var t = 0; t < 40 && !AlarmAlertWindow.OpenAlerts.Any(a => a.Reminder == made); t++) await Delay(100);
+                var al = AlarmAlertWindow.OpenAlerts.FirstOrDefault(a => a.Reminder == made) ?? throw new InvalidOperationException("alarm didn't ring");
+                if (al.WindowState != WindowState.FullScreen) throw new InvalidOperationException("not full screen");
+                if (FallbackPlatform.LastSound is not { Loop: true }) throw new InvalidOperationException("alarm sound not looping");
+                await Delay(500);
+                Shot(al, Path.Combine(outDir, "alarm-fullscreen.png"));
+                await Xdo("key Escape"); await Delay(200);
+                al.Close(); await Delay(200);
+                if (!al.IsVisible) throw new InvalidOperationException("Esc/close dismissed an alarm that needs its sum");
+                await RealClick(Named<Button>(al, "Snooze"), 300);
+                if (al.Outcome != AlarmAction.Snooze || made.Snoozes != 1) throw new InvalidOperationException("snooze");
+                if (al.AnimationNote?.Contains("built-in") != true) throw new InvalidOperationException("snooze fallback note: " + al.AnimationNote);
+                await Delay(1700);
+                notes.Add("rang full screen, Esc and close refused, snoozed (broken Lottie → built-in)");
+                made.Due = DateTime.Now.AddSeconds(-1); made.Fired = false;
+                for (var t = 0; t < 40 && !AlarmAlertWindow.OpenAlerts.Any(a => a.Reminder == made); t++) await Delay(100);
+                var al2 = AlarmAlertWindow.OpenAlerts.FirstOrDefault(a => a.Reminder == made) ?? throw new InvalidOperationException("didn't ring again");
+                if (Named<Button>(al2, "Snooze").IsEnabled) throw new InvalidOperationException("snooze still enabled after the limit");
+                var answer = Named<TextBox>(al2, "Alarm answer");
+                await RealClick(answer, 200); await Xdo($"type --delay 40 {al2.SumAnswer + 1}"); await Xdo("key Return"); await Delay(200);
+                if (al2.Outcome != null) throw new InvalidOperationException("a wrong answer dismissed it");
+                answer.Text = al2.SumAnswer.ToString(); await Delay(100);
+                await RealClick(Named<Button>(al2, "Dismiss alarm"), 400);
+                if (al2.Outcome != AlarmAction.Success || al2.AnimationNote != null) throw new InvalidOperationException($"dismiss: {al2.Outcome} {al2.AnimationNote}");
+                Shot(al2, Path.Combine(outDir, "alarm-success-lottie.png"));
+                await Delay(1700);
+                if (made.Fired || made.Snoozes != 0 || made.Due <= DateTime.Now) throw new InvalidOperationException("didn't move to the next time");
+                notes.Add($"snooze limit kept, wrong sum refused, right sum dismissed with the Lottie animation, next {made.Due:ddd HH:mm}");
+                return string.Join("; ", notes);
+            }
+            finally
+            {
+                foreach (var a in AlarmAlertWindow.OpenAlerts.ToList()) { a.Act(AlarmAction.Cancel); a.Close(); }
+                foreach (var r in AppHost.Reminders.Reminders.Where(r => !before.Contains(r.Id)).ToList()) AppHost.Reminders.Delete(r.Id);
+                AlarmEditorWindow.Last?.Close();
+            }
+        });
+
+        await Step("2.7 extensions: built-in Downloads loaded, install a third-party package without rebuilding, use its tool, turn off and on, refuse unsafe packages, uninstall", async () =>
+        {
+            var notes = new List<string>();
+            var dl = Ledge.App.Extensions.ExtensionManager.All.FirstOrDefault(e => e.Id == "ledge.downloads") ?? throw new InvalidOperationException("built-in Downloads extension not unpacked");
+            if (!dl.Running || dl.Error != null) throw new InvalidOperationException("Downloads not running: " + dl.Error);
+            if (!bar.Sills.Any(s => s.Id == "ext:ledge.downloads/downloads") || !AppHost.Settings.EnabledSills.Contains("ext:ledge.downloads/downloads")) throw new InvalidOperationException("Downloads tool not on the bar");
+            notes.Add($"built-in {dl.Manifest.Name} {dl.Manifest.Version} unpacked to {Path.GetFileName(Path.GetDirectoryName(dl.Folder))}/ and running");
+            var sample = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../extensions/samples/out/sample.tally.ledgeext"));
+            if (!File.Exists(sample)) throw new InvalidOperationException("sample package missing: " + sample);
+            SettingsWindow.ShowPage("extensions"); await Delay(1200);
+            var sw = SettingsWindow.Current ?? throw new InvalidOperationException("settings not open");
+            try
+            {
+                var install = sw.InstallExtensionFileAsync(sample);
+                for (var t = 0; t < 30 && Dialogs.Current == null; t++) await Delay(100);
+                var dlg = Dialogs.Current ?? throw new InvalidOperationException("no install question");
+                var question = string.Join(" ", dlg.GetLogicalDescendants<TextBlock>().Select(x => x.Text));
+                if (!question.Contains("Only install extensions from people you trust")) throw new InvalidOperationException("install question: " + question);
+                Shot(dlg, Path.Combine(outDir, "extension-install-question.png"));
+                await RealClick(Named<Button>(dlg, "Dialog OK"), 300);
+                await install; await Delay(800);
+                var tally = Ledge.App.Extensions.ExtensionManager.All.FirstOrDefault(e => e.Id == "sample.tally") ?? throw new InvalidOperationException("not installed");
+                if (!tally.Running || !tally.Folder.Contains("third-party")) throw new InvalidOperationException($"tally: running={tally.Running} {tally.Error} {tally.Folder}");
+                if (!bar.Sills.Any(s => s.Id == "ext:sample.tally/tally")) throw new InvalidOperationException("tally not on the bar");
+                notes.Add("sample.tally installed from a .ledgeext into third-party/ after the warning");
+                Shot(sw, Path.Combine(outDir, "settings-extensions.png"));
+
+                var host = bar.ShowPanel("ext:sample.tally/tally") ?? throw new InvalidOperationException("tally panel");
+                await Delay(600);
+                await RealClick(Named<Button>(host, "Tally +"), 200); await RealClick(Named<Button>(host, "Tally +"), 300);
+                if (Named<TextBlock>(host, "Tally count").Text != "2") throw new InvalidOperationException("count " + Named<TextBlock>(host, "Tally count").Text);
+                if (bar.Sills.First(s => s.Id == "ext:sample.tally/tally").BarText != "2") throw new InvalidOperationException("bar text");
+                Shot(host, Path.Combine(outDir, "panel-extension-tally.png"));
+                bar.OpenFlyout?.Hide(); await Delay(300);
+                notes.Add("its tool counted to 2 and shows 2 on the bar");
+
+                // off and on from Settings: the tool leaves and comes back with its saved data
+                SettingsWindow.ShowPage("extensions"); await Delay(800);
+                await RealClick(Named<ToggleSwitch>(sw, "Extension on Tally counter"), 500);
+                if (tally.Running || bar.Sills.Any(s => s.Id == "ext:sample.tally/tally")) throw new InvalidOperationException("still running after turning off");
+                await RealClick(Named<ToggleSwitch>(sw, "Extension on Tally counter"), 500);
+                var tally2 = Ledge.App.Extensions.ExtensionManager.All.First(e => e.Id == "sample.tally");
+                if (!tally2.Running || bar.Sills.First(s => s.Id == "ext:sample.tally/tally").BarText != "2") throw new InvalidOperationException("didn't come back with its data");
+                notes.Add("turned off (tool gone) and on (count 2 kept)");
+                // its settings page sits in Settings › Extensions
+                var exp = Named<Expander>(sw, "Tally counter settings");
+                exp.IsExpanded = true; await Delay(300);
+                Named<NumericUpDown>(sw, "Tally step").Value = 5; await Delay(200);
+                notes.Add("settings page shown");
+
+                // packages that must be refused
+                string Bad(string name, Action<System.IO.Compression.ZipArchive> fill)
+                {
+                    var f = Path.Combine(outDir, name + ".ledgeext");
+                    if (File.Exists(f)) File.Delete(f);
+                    using (var z = System.IO.Compression.ZipFile.Open(f, System.IO.Compression.ZipArchiveMode.Create)) fill(z);
+                    return f;
+                }
+                void Entry(System.IO.Compression.ZipArchive z, string n, string text) { using var w = new StreamWriter(z.CreateEntry(n).Open()); w.Write(text); }
+                var manifest = "{\"id\":\"evil.pkg\",\"name\":\"Evil\",\"version\":\"1.0.0\",\"assembly\":\"Evil.dll\",\"entry\":\"Evil.X\",\"sdk\":\"1.0\"}";
+                var slip = Bad("zip-slip", z => { Entry(z, "extension.json", manifest); Entry(z, "Evil.dll", "x"); Entry(z, "../../escaped.txt", "x"); });
+                var future = Bad("future-sdk", z => { Entry(z, "extension.json", manifest.Replace("\"sdk\":\"1.0\"", "\"sdk\":\"1.9\"")); Entry(z, "Evil.dll", "x"); });
+                var nodll = Bad("no-dll", z => Entry(z, "extension.json", manifest));
+                var refused = new List<string>();
+                foreach (var f in new[] { slip, future, nodll })
+                {
+                    try { Ledge.App.Extensions.ExtensionManager.Install(f); throw new InvalidOperationException(Path.GetFileName(f) + " was installed"); }
+                    catch (InvalidDataException ex) { refused.Add(Path.GetFileNameWithoutExtension(f) + ": " + ex.Message.Split('.')[0]); }
+                }
+                if (File.Exists(Path.Combine(ExtensionCatalog.Root, "escaped.txt")) || Directory.Exists(Path.Combine(ExtensionCatalog.ThirdPartyFolder, "evil.pkg"))) throw new InvalidOperationException("an unsafe package left files");
+                notes.Add("refused " + string.Join("; ", refused));
+
+                // uninstall
+                SettingsWindow.ShowPage("extensions"); await Delay(600);
+                await RealClick(Named<Button>(sw, "Uninstall Tally counter"), 500);
+                var dlg2 = Dialogs.Current ?? throw new InvalidOperationException("no uninstall question");
+                await RealClick(Named<Button>(dlg2, "Dialog OK"), 600);
+                if (Ledge.App.Extensions.ExtensionManager.All.Any(e => e.Id == "sample.tally") || Directory.Exists(tally2.Folder) || bar.Sills.Any(s => s.Id == "ext:sample.tally/tally"))
+                    throw new InvalidOperationException("uninstall left it behind");
+                if (!File.Exists(Path.Combine(ExtensionCatalog.DataFolderFor("sample.tally"), "tally.json"))) throw new InvalidOperationException("its data should stay for a reinstall");
+                notes.Add("uninstalled (folder and tool gone, data kept)");
+                return string.Join("; ", notes);
+            }
+            finally { sw.Close(); Dialogs.Current?.Close(); }
+        });
+
+        await Step("2.7 browser downloads: connect, real Chromium with the Ledge extension, live progress, pause, resume, cancel, retry, history", async () =>
+        {
+            var notes = new List<string>();
+            var node = new[] { "/opt/node22/bin/node", "/usr/bin/node", "/usr/local/bin/node" }.FirstOrDefault(File.Exists);
+            var script = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../tests/browser/downloads-e2e.js"));
+            var host = bar.ShowPanel("ext:ledge.downloads/downloads") ?? throw new InvalidOperationException("no Downloads panel");
+            await Delay(800);
+            var status = Named<TextBlock>(host, "Downloads connection");
+            if (!status.Text!.Contains("Not set up")) throw new InvalidOperationException("status before setup: " + status.Text);
+            Named<Expander>(host, "Browser setup").IsExpanded = true; await Delay(300);
+            await RealClick(Named<Button>(host, "Connect browsers"), 400);
+            var hostManifest = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config/chromium/NativeMessagingHosts/com.ledge.downloads.json");
+            if (!File.Exists(hostManifest) || !File.ReadAllText(hostManifest).Contains("chrome-extension://dekcamgfhdopngiacaajljpeibjlonhg/")) throw new InvalidOperationException("native host not registered");
+            await RealClick(Named<Button>(host, "Show browser extension folder"), 400);
+            var extDir = Path.Combine(ExtensionCatalog.DataFolderFor("ledge.downloads"), "browser-extension");
+            if (!File.Exists(Path.Combine(extDir, "manifest.json"))) throw new InvalidOperationException("browser extension not written out");
+            notes.Add("registered com.ledge.downloads and wrote the browser extension");
+            if (node == null || !File.Exists(script)) { bar.OpenFlyout?.Hide(); return string.Join("; ", notes) + "; no node/Playwright here, browser part skipped"; }
+            var work = Path.Combine(outDir, "browser-e2e"); if (Directory.Exists(work)) Directory.Delete(work, true); Directory.CreateDirectory(work);
+            var psi = new System.Diagnostics.ProcessStartInfo(node) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+            psi.ArgumentList.Add(script); psi.ArgumentList.Add(extDir); psi.ArgumentList.Add(work);
+            using var proc = System.Diagnostics.Process.Start(psi)!;
+            string Rows() => string.Join(" | ", host.GetLogicalDescendants<TextBlock>().Where(t => Avalonia.Automation.AutomationProperties.GetName(t)?.StartsWith("Download status") == true).Select(t => Avalonia.Automation.AutomationProperties.GetName(t)![16..] + ": " + t.Text));
+            string StatusOf(string name) => host.GetLogicalDescendants<TextBlock>().FirstOrDefault(t => Avalonia.Automation.AutomationProperties.GetName(t) == "Download status " + name)?.Text ?? "";
+            async Task<bool> Until(Func<bool> f, int seconds) { for (var i = 0; i < seconds * 10; i++) { if (f()) return true; await Delay(100); } return f(); }
+            try
+            {
+                if (!await Until(() => status.Text!.StartsWith("Connected"), 40)) throw new InvalidOperationException("browser never connected: " + status.Text + " / " + (File.Exists(Path.Combine(work, "browser.log")) ? File.ReadAllText(Path.Combine(work, "browser.log")) : ""));
+                notes.Add(status.Text!);
+                if (!await Until(() => StatusOf("fast.bin").Contains("200 KB") && StatusOf("slow.bin").Contains("%"), 30)) throw new InvalidOperationException("rows: " + Rows());
+                var first = StatusOf("slow.bin");
+                await Delay(1500);
+                var later = StatusOf("slow.bin");
+                if (first == later) throw new InvalidOperationException("progress didn't move: " + first);
+                notes.Add($"fast.bin done; slow.bin moving ({first.Split('·')[0].Trim()} → {later.Split('·')[0].Trim()})");
+                Shot(host, Path.Combine(outDir, "panel-downloads.png"));
+                if (string.IsNullOrEmpty(bar.Sills.First(s => s.Id == "ext:ledge.downloads/downloads").BarText)) throw new InvalidOperationException("no progress on the bar");
+                LastClickNote = ""; await RealClick(Named<Button>(host, "Pause slow.bin"), 300);
+                if (!await Until(() => StatusOf("slow.bin").StartsWith("Paused"), 10)) throw new InvalidOperationException("pause: " + StatusOf("slow.bin") + " " + LastClickNote);
+                await RealClick(Named<Button>(host, "Resume slow.bin"), 300);
+                if (!await Until(() => !StatusOf("slow.bin").StartsWith("Paused") && StatusOf("slow.bin").Contains("%"), 10)) throw new InvalidOperationException("resume: " + StatusOf("slow.bin"));
+                notes.Add("paused and resumed from Ledge");
+                await RealClick(Named<Button>(host, "Cancel slow.bin"), 300);
+                if (!await Until(() => StatusOf("slow.bin").StartsWith("Cancelled"), 10)) throw new InvalidOperationException("cancel: " + StatusOf("slow.bin"));
+                var countBefore = host.GetLogicalDescendants<TextBlock>().Count(t => Avalonia.Automation.AutomationProperties.GetName(t)?.StartsWith("Download status slow") == true);
+                await RealClick(Named<Button>(host, "Retry slow.bin"), 300);
+                if (!await Until(() => host.GetLogicalDescendants<TextBlock>().Count(t => Avalonia.Automation.AutomationProperties.GetName(t)?.StartsWith("Download status slow") == true) > countBefore, 10)) throw new InvalidOperationException("retry: " + Rows());
+                notes.Add("cancelled, then retried (a new download started)");
+                var hist = Path.Combine(ExtensionCatalog.DataFolderFor("ledge.downloads"), "history.json");
+                if (!await Until(() => File.Exists(hist) && File.ReadAllText(hist).Contains("fast.bin"), 5)) throw new InvalidOperationException("history not saved");
+                notes.Add("history saved");
+                File.WriteAllText(Path.Combine(work, "done"), "");
+                await Until(() => proc.HasExited, 15);
+                return string.Join("; ", notes);
+            }
+            finally
+            {
+                File.WriteAllText(Path.Combine(work, "done"), "");
+                if (!proc.WaitForExit(15000)) try { proc.Kill(true); } catch { }
+                bar.OpenFlyout?.Hide();
+            }
+        });
+
+        await Step("2.7 password wallet and secure notes: set up, add, copy (kept out of history, cleared), import Chrome CSV and delete it, lock, wrong password, auto-lock, notes with a picture and hidden notes", async () =>
+        {
+            var notes = new List<string>();
+            var fp = AppHost.Platform as FallbackPlatform;
+            const string master = "maple Orbit 47 lantern!";
+            var dataDir = ExtensionCatalog.DataFolderFor("ledge.wallet");
+            var fake = new Queue<string>();
+            Ledge.App.Extensions.ExtensionContext.FakeFileDialog = _ => fake.Count > 0 ? fake.Dequeue() : null;
+            async Task<bool> Until(Func<bool> f, int seconds) { for (var i = 0; i < seconds * 10; i++) { if (f()) return true; await Delay(100); } return f(); }
+            string Texts(Control c) => string.Join(" ", c.GetLogicalDescendants<TextBlock>().Select(t => t.Text).Where(t => t?.Length > 0));
+            try
+            {
+                // short clipboard clearing for the test
+                Directory.CreateDirectory(dataDir);
+                var host = bar.ShowPanel("ext:ledge.wallet/wallet") ?? throw new InvalidOperationException("no wallet panel");
+                await Delay(700);
+                Named<TextBox>(host, "New master password").Text = "password123";
+                Named<TextBox>(host, "Repeat master password").Text = "password123";
+                await RealClick(Named<Button>(host, "Create wallet"), 400);
+                if (!Texts(host).Contains("most common")) throw new InvalidOperationException("weak master password accepted: " + Texts(host));
+                Named<TextBox>(host, "New master password").Text = master;
+                Named<TextBox>(host, "Repeat master password").Text = master;
+                await RealClick(Named<Button>(host, "Create wallet"), 300);
+                if (!await Until(() => host.GetLogicalDescendants<SelectableTextBlock>().Any(), 15)) throw new InvalidOperationException("no recovery key shown: " + Texts(host));
+                var recovery = Named<SelectableTextBlock>(host, "Recovery key").Text ?? "";
+                if (!System.Text.RegularExpressions.Regex.IsMatch(recovery, @"^([A-Z2-9]{4}-){12}[A-Z2-9]{4}$")) throw new InvalidOperationException("recovery " + recovery);
+                await RealClick(Named<Button>(host, "Recovery key done"), 200);
+                if (!Texts(host).Contains("Tick the box")) throw new InvalidOperationException("continued without the box");
+                Named<CheckBox>(host, "Recovery key saved").IsChecked = true;
+                await RealClick(Named<Button>(host, "Recovery key done"), 400);
+                notes.Add("weak password refused; wallet created; recovery key shown once");
+
+                // add an entry
+                await RealClick(Named<Button>(host, "Add password"), 400);
+                Named<TextBox>(host, "Entry title").Text = "Test bank";
+                Named<TextBox>(host, "Entry website").Text = "https://bank.example";
+                Named<TextBox>(host, "Entry user name").Text = "alice";
+                await RealClick(Named<Button>(host, "Generate password"), 200);
+                var generated = Named<TextBox>(host, "Entry password").Text ?? "";
+                if (generated.Length != 20) throw new InvalidOperationException("generate");
+                await RealClick(Named<Button>(host, "Save entry"), 500);
+                await Until(() => host.Bounds.Height + 0.5 >= host.DesiredSize.Height, 3);
+                { var wp = host.GetVisualDescendants().OfType<ContentControl>().First(x => x.GetType().Name == "WalletPanel"); if (wp.Bounds.Height + 0.5 < wp.DesiredSize.Height) throw new InvalidOperationException($"panel content cut: {wp.Bounds.Height:0} of {wp.DesiredSize.Height:0} px shown"); }
+                Shot(host, Path.Combine(outDir, "panel-wallet.png"));
+                await RealClick(Named<Button>(host, "Copy password for Test bank"), 300);
+                if (FallbackPlatform.LastSecret != generated) throw new InvalidOperationException("copy password");
+                if (AppHost.Clipboard.Items.Any(i => i.Text == generated)) throw new InvalidOperationException("password went into clipboard history");
+                notes.Add("entry added with a generated password; copied as a secret (not in history)");
+
+                // import a Chrome export, then delete the export
+                var csv = Path.Combine(outDir, "Chrome Passwords.csv");
+                File.WriteAllText(csv, "name,url,username,password,note\nmail.example,https://mail.example/,bob,Hunter-22-x,\"line one\nline two\"\nshop.example,https://shop.example/,carol,S3cret-shop!,\nempty.example,https://empty.example/,dan,,\n");
+                var import = Named<Button>(host, "Import passwords");
+                import.Flyout!.ShowAt(import); await Delay(400);
+                var mi = (import.Flyout as MenuFlyout)!.Items.OfType<MenuItem>().First(m => Avalonia.Automation.AutomationProperties.GetName(m) == "Import from Chrome");
+                mi.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent)); import.Flyout.Hide(); await Delay(400);
+                fake.Enqueue(csv);
+                await RealClick(Named<Button>(host, "Choose passwords file"), 800);
+                var result = Named<TextBlock>(host, "Import result").Text ?? "";
+                if (!result.Contains("Added 2 passwords") || !result.Contains("1 without a password")) throw new InvalidOperationException("import: " + result);
+                await RealClick(Named<Button>(host, "Delete exported file"), 400);
+                if (File.Exists(csv)) throw new InvalidOperationException("export not deleted");
+                await RealClick(Named<Button>(host, "Import done"), 400);
+                notes.Add("Chrome CSV: 2 added, 1 skipped, export overwritten and deleted");
+                var vaultText = File.ReadAllText(Path.Combine(dataDir, "wallet.vault"));
+                if (vaultText.Contains("Hunter-22-x") || vaultText.Contains("alice") || vaultText.Contains(generated) || vaultText.Contains("bank.example")) throw new InvalidOperationException("plain text in the vault file");
+                if (Directory.GetFiles(Path.GetTempPath(), "*.csv").Any(f => File.ReadAllText(f).Contains("Hunter-22-x"))) throw new InvalidOperationException("a copy of the export in temp");
+                var log = File.ReadAllText(Path.Combine(AppPaths.DataDir, "ledge.log"));
+                if (log.Contains("Hunter-22-x") || log.Contains(generated) || log.Contains(master)) throw new InvalidOperationException("a secret in the log");
+                notes.Add("vault file, temp folder and log hold no secrets");
+
+                // lock, wrong password, unlock
+                await RealClick(Named<Button>(host, "Lock wallet"), 400);
+                Named<TextBox>(host, "Master password").Text = "wrong password here";
+                await RealClick(Named<Button>(host, "Unlock wallet"), 300);
+                if (!await Until(() => Texts(host).Contains("Wrong password"), 10)) throw new InvalidOperationException("wrong password: " + Texts(host));
+                Named<TextBox>(host, "Master password").Text = master;
+                await RealClick(Named<Button>(host, "Unlock wallet"), 300);
+                if (!await Until(() => host.GetLogicalDescendants<Control>().Count(c => Avalonia.Automation.AutomationProperties.GetName(c)?.StartsWith("Password entry") == true) == 3, 10)) throw new InvalidOperationException("after unlock: " + Texts(host));
+                Named<TextBox>(host, "Search passwords").Text = "shop"; await Delay(300);
+                if (host.GetLogicalDescendants<Control>().Count(c => Avalonia.Automation.AutomationProperties.GetName(c)?.StartsWith("Password entry") == true) != 1) throw new InvalidOperationException("search");
+                notes.Add("locked; wrong password refused; unlocked with 3 entries; search works");
+
+                // edit and delete
+                await RealClick(Named<Button>(host, "Edit shop.example"), 400);
+                Named<TextBox>(host, "Entry user name").Text = "carol2";
+                await RealClick(Named<Button>(host, "Save entry"), 400);
+                Named<TextBox>(host, "Search passwords").Text = "mail"; await Delay(300);
+                await RealClick(Named<Button>(host, "Edit mail.example"), 400);
+                await RealClick(Named<Button>(host, "Delete entry"), 200); await RealClick(Named<Button>(host, "Delete entry"), 400);
+                Named<TextBox>(host, "Search passwords").Text = ""; await Delay(300);
+                if (host.GetLogicalDescendants<Control>().Count(c => Avalonia.Automation.AutomationProperties.GetName(c)?.StartsWith("Password entry") == true) != 2 || !Texts(host).Contains("carol2")) throw new InvalidOperationException("edit/delete: " + Texts(host));
+                notes.Add("edited and deleted");
+
+                // clipboard is cleared after the set time (5 s here)
+                bar.OpenFlyout?.Hide(); await Delay(300);
+                SettingsWindow.ShowPage("extensions"); await Delay(800);
+                var sw = SettingsWindow.Current!;
+                Named<Expander>(sw, "Password Wallet settings").IsExpanded = true; await Delay(300);
+                Named<NumericUpDown>(sw, "Clear clipboard seconds").Value = 5; await Delay(200);
+                sw.Close();
+                host = bar.ShowPanel("ext:ledge.wallet/wallet")!; await Delay(600);
+                var cleared = FallbackPlatform.SecretsCleared;
+                await RealClick(Named<Button>(host, "Copy password for Test bank"), 300);
+                if (!await Until(() => FallbackPlatform.SecretsCleared > cleared, 9)) throw new InvalidOperationException("clipboard not cleared");
+                notes.Add("copied password cleared from the clipboard after 5 s");
+
+                // auto-lock when away, and when Windows locks
+                FallbackPlatform.FakeIdleSeconds = 6 * 60;
+                if (!await Until(() => host.GetLogicalDescendants<TextBox>().Any(t => Avalonia.Automation.AutomationProperties.GetName(t) == "Master password"), 4)) throw new InvalidOperationException("didn't auto-lock");
+                FallbackPlatform.FakeIdleSeconds = 0;
+                if (!Texts(host).Contains("no activity")) throw new InvalidOperationException("lock reason: " + Texts(host));
+                bar.OpenFlyout?.Hide(); await Delay(300);
+                notes.Add("auto-locked after 5 min away");
+
+                // secure notes: unlock through the wallet, a note with a picture, a hidden note
+                var nh = bar.ShowPanel("ext:ledge.notes/notes") ?? throw new InvalidOperationException("no notes panel");
+                await Delay(600);
+                await RealClick(Named<Button>(nh, "Unlock notes"), 600);
+                var cw = Ledge.App.Ui.Dialogs.Current;
+                Window? confirm = null;
+                await Until(() => (confirm = (Application.Current!.ApplicationLifetime as Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime)!.Windows.FirstOrDefault(w => w.Title == "Confirm it's you")) != null, 5);
+                if (confirm == null) throw new InvalidOperationException("no password window");
+                Named<TextBox>(confirm, "Confirm master password").Text = master;
+                await RealClick(Named<Button>(confirm, "Confirm OK"), 300);
+                nh = bar.OpenPanel as Control ?? bar.ShowPanel("ext:ledge.notes/notes")!;
+                if (!await Until(() => nh.GetLogicalDescendants<Button>().Any(b => Avalonia.Automation.AutomationProperties.GetName(b) == "New note"), 15))
+                { nh = bar.ShowPanel("ext:ledge.notes/notes")!; await Delay(800); }
+                await RealClick(Named<Button>(nh, "New note"), 400);
+                Named<TextBox>(nh, "Note title").Text = "Locker code";
+                Named<TextBox>(nh, "Note text").Text = "The code is 4471 and the spare key is under the plant.";
+                var png = Path.Combine(outDir, "note-picture.png"); File.WriteAllBytes(png, SolidPng(64, 48, 0xFF2266CC));
+                fake.Enqueue(png);
+                await RealClick(Named<Button>(nh, "Add picture"), 600);
+                if (!nh.GetLogicalDescendants<Button>().Any(b => Avalonia.Automation.AutomationProperties.GetName(b) == "Picture note-picture.png")) throw new InvalidOperationException("picture not added");
+                await RealClick(Named<Button>(nh, "Save note"), 500);
+                await RealClick(Named<Button>(nh, "New note"), 400);
+                Named<TextBox>(nh, "Note title").Text = "Hidden diary";
+                Named<TextBox>(nh, "Note text").Text = "very private";
+                Named<CheckBox>(nh, "Note hidden").IsChecked = true;
+                await RealClick(Named<Button>(nh, "Save note"), 500);
+                if (nh.GetLogicalDescendants<Button>().Any(b => Avalonia.Automation.AutomationProperties.GetName(b) == "Note Hidden diary") || !nh.GetLogicalDescendants<Button>().Any(b => Avalonia.Automation.AutomationProperties.GetName(b) == "Note Locker code"))
+                    throw new InvalidOperationException("hidden note shown or normal note missing: " + Texts(nh));
+                Shot(nh, Path.Combine(outDir, "panel-secure-notes.png"));
+                await RealClick(Named<Button>(nh, "Show hidden notes"), 600);
+                confirm = null;
+                await Until(() => (confirm = (Application.Current!.ApplicationLifetime as Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime)!.Windows.FirstOrDefault(w => w.Title == "Confirm it's you")) != null, 5);
+                Named<TextBox>(confirm!, "Confirm master password").Text = master;
+                await RealClick(Named<Button>(confirm!, "Confirm OK"), 300);
+                if (!await Until(() => nh.GetLogicalDescendants<Button>().Any(b => Avalonia.Automation.AutomationProperties.GetName(b) == "Note Hidden diary"), 15)) throw new InvalidOperationException("hidden notes didn't show after the password");
+                var sealedText = File.ReadAllText(Path.Combine(ExtensionCatalog.DataFolderFor("ledge.notes"), "notes.sealed"), System.Text.Encoding.Latin1);
+                if (sealedText.Contains("4471") || sealedText.Contains("Locker") || sealedText.Contains("private")) throw new InvalidOperationException("notes file not encrypted");
+                notes.Add("notes unlocked with the wallet password; note with a picture; hidden note needs the password again; notes file encrypted");
+
+                // locking Windows locks both
+                fp?.RaiseSessionLocked(); await Delay(500);
+                if (!nh.GetLogicalDescendants<Button>().Any(b => Avalonia.Automation.AutomationProperties.GetName(b) == "Unlock notes")) throw new InvalidOperationException("notes still open after Windows locked");
+                bar.OpenFlyout?.Hide(); await Delay(300);
+                notes.Add("Windows lock locked the wallet and the notes");
+
+                // turning the wallet off and on keeps the data; recovery key opens it
+                var we = Ledge.App.Extensions.ExtensionManager.All.First(e => e.Id == "ledge.wallet");
+                Ledge.App.Extensions.ExtensionManager.SetEnabled(we, false); await Delay(300);
+                nh = bar.ShowPanel("ext:ledge.notes/notes")!; await Delay(600);
+                if (!Texts(nh).Contains("Turn on Password Wallet")) throw new InvalidOperationException("notes without wallet: " + Texts(nh));
+                bar.OpenFlyout?.Hide(); await Delay(300);
+                Ledge.App.Extensions.ExtensionManager.SetEnabled(we, true); await Delay(300);
+                host = bar.ShowPanel("ext:ledge.wallet/wallet")!; await Delay(600);
+                await RealClick(Named<Button>(host, "Use recovery key"), 300);
+                Named<TextBox>(host, "Recovery key").Text = recovery.ToLowerInvariant();
+                Named<TextBox>(host, "New master password after recovery").Text = "new Harbor 93 kettle?";
+                await RealClick(Named<Button>(host, "Open with recovery key"), 300);
+                if (!await Until(() => host.GetLogicalDescendants<Control>().Count(c => Avalonia.Automation.AutomationProperties.GetName(c)?.StartsWith("Password entry") == true) == 2, 15)) throw new InvalidOperationException("recovery: " + Texts(host));
+                notes.Add("off and on: data kept; opened with the recovery key and set a new master password");
+                return string.Join("; ", notes);
+            }
+            finally
+            {
+                Ledge.App.Extensions.ExtensionContext.FakeFileDialog = null;
+                FallbackPlatform.FakeIdleSeconds = 0;
+                bar.OpenFlyout?.Hide();
+            }
+        });
+
+        await Step("2.9 browser companion: real Chromium suggests the wallet login under the sign-in box, fills it, nothing on another site, offers to save a new login", async () =>
+        {
+            var notes = new List<string>();
+            var node = new[] { "/opt/node22/bin/node", "/usr/bin/node", "/usr/local/bin/node" }.FirstOrDefault(File.Exists);
+            var script = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../tests/browser/autofill-e2e.js"));
+            var we = Ledge.App.Extensions.ExtensionManager.All.First(e => e.Id == "ledge.wallet");
+            var provider = we.Instance as Ledge.Sdk.IPasswordProvider ?? throw new InvalidOperationException("the wallet offers no password provider");
+            if (!provider.IsUnlocked) throw new InvalidOperationException("wallet locked before the browser test");
+            const string user = "alice@example.com", pass = "Tr0ub4dor-&3x-91";
+            var saved = provider.Save("http://127.0.0.1", user, pass);
+            if (saved != "added") throw new InvalidOperationException("save: " + saved);
+            if (provider.LoginsFor("http://127.0.0.1:4000").All(l => l.Username != user)) throw new InvalidOperationException("LoginsFor");
+            if (provider.LoginsFor("http://127.0.0.1.evil.net").Any() || provider.LoginsFor("http://localhost:4000").Any(l => l.Username == user)) throw new InvalidOperationException("matched another site");
+            notes.Add("login saved for 127.0.0.1; other sites don't match");
+            var extDir = Path.Combine(ExtensionCatalog.DataFolderFor("ledge.downloads"), "browser-extension");
+            var dl = Ledge.App.Extensions.ExtensionManager.All.First(e => e.Id == "ledge.downloads").Instance!;
+            dl.GetType().GetMethod("BrowserFolder")!.Invoke(dl, null);
+            if (!File.Exists(Path.Combine(extDir, "autofill.js"))) throw new InvalidOperationException("autofill.js not in the browser extension folder");
+            if (node == null || !File.Exists(script)) return string.Join("; ", notes) + "; no node/Playwright here, browser part skipped";
+            var work = Path.Combine(outDir, "autofill-e2e"); if (Directory.Exists(work)) Directory.Delete(work, true); Directory.CreateDirectory(work);
+            var psi = new System.Diagnostics.ProcessStartInfo(node) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+            foreach (var a in new[] { script, extDir, work, user, pass }) psi.ArgumentList.Add(a);
+            using var proc = System.Diagnostics.Process.Start(psi)!;
+            var resultFile = Path.Combine(work, "result.json");
+            System.Text.Json.JsonElement R() { try { return System.Text.Json.JsonDocument.Parse(File.ReadAllText(resultFile)).RootElement; } catch { return default; } }
+            bool Has(string k) => R() is { ValueKind: System.Text.Json.JsonValueKind.Object } r && (r.TryGetProperty(k, out _) || r.TryGetProperty("error", out _));
+            async Task<bool> Until(Func<bool> f, int seconds) { for (var i = 0; i < seconds * 10; i++) { if (f()) return true; await Delay(100); } return f(); }
+            try
+            {
+                if (!await Until(() => Has("connected"), 40)) throw new InvalidOperationException("browser didn't start");
+                await Delay(4000); // the extension connects to Ledge
+                File.WriteAllText(Path.Combine(work, "go"), "");
+                if (!await Until(() => Has("finished"), 90)) throw new InvalidOperationException("browser part didn't finish: " + (File.Exists(resultFile) ? File.ReadAllText(resultFile) : "") + " " + (File.Exists(Path.Combine(work, "browser.log")) ? File.ReadAllText(Path.Combine(work, "browser.log")) : ""));
+                var r = R();
+                if (r.TryGetProperty("error", out var err)) throw new InvalidOperationException(err.GetString());
+                if (!r.GetProperty("suggested").GetBoolean()) throw new InvalidOperationException("no suggestion under the user box: " + r);
+                if (r.GetProperty("filledUser").GetString() != user || !r.GetProperty("filledPassword").GetBoolean()) throw new InvalidOperationException("fill: " + r);
+                notes.Add("suggested under the box; picking it filled user and password");
+                if (r.GetProperty("otherSiteSuggestions").GetInt32() != 0) throw new InvalidOperationException("suggested on another site");
+                notes.Add("nothing suggested on localhost (another site)");
+                if (!r.GetProperty("offeredSave").GetBoolean()) throw new InvalidOperationException("no save offer: " + r);
+                if (!await Until(() => provider.LoginsFor("http://127.0.0.1").Any(l => l.Username == "bob@example.com"), 5)) throw new InvalidOperationException("new login not in the wallet: " + r);
+                var id = provider.LoginsFor("http://127.0.0.1").First(l => l.Username == "bob@example.com").Id;
+                if (provider.Secret(id)?.Password != "N3w-Pass-word!77") throw new InvalidOperationException("saved password differs");
+                notes.Add($"after signing in it offered to save; Save added bob@example.com to the wallet ({r.GetProperty("saveMessage").GetString()})");
+                foreach (var png in new[] { "autofill-suggestions.png", "autofill-save-offer.png" })
+                    if (File.Exists(Path.Combine(work, png))) File.Copy(Path.Combine(work, png), Path.Combine(outDir, "browser-" + png), true);
+                return string.Join("; ", notes);
+            }
+            finally
+            {
+                File.WriteAllText(Path.Combine(work, "done"), "");
+                if (!proc.WaitForExit(20000)) try { proc.Kill(true); } catch { }
+            }
+        });
+
+        await Step("2.9 wallet security questions: set 3 questions (any 2 right), wrong answers refused, right answers start the waiting period, early answers refused, after it the wallet opens and shows the master password", async () =>
+        {
+            var notes = new List<string>();
+            const string master = "new Harbor 93 kettle?";
+            var we = Ledge.App.Extensions.ExtensionManager.All.First(e => e.Id == "ledge.wallet");
+            var shift = we.Instance!.GetType().GetProperty("TestClockShift")!;
+            string Texts(Control c) => string.Join(" ", c.GetLogicalDescendants<TextBlock>().Select(t => t.Text).Where(t => t?.Length > 0));
+            async Task<bool> Until(Func<bool> f, int seconds) { for (var i = 0; i < seconds * 10; i++) { if (f()) return true; await Delay(100); } return f(); }
+            try
+            {
+                bar.OpenFlyout?.Hide(); await Delay(300);
+                SettingsWindow.ShowPage("extensions"); await Delay(900);
+                var sw = SettingsWindow.Current!;
+                Named<Expander>(sw, "Password Wallet settings").IsExpanded = true; await Delay(400);
+                Named<TextBox>(sw, "Security answer 1").Text = "Lakeview";
+                Named<TextBox>(sw, "Security answer 2").Text = "Bruno";
+                Named<TextBox>(sw, "Your own question").Text = "Name of my first bicycle?";
+                Named<TextBox>(sw, "Security answer 3").Text = "Red Comet";
+                Named<ComboBox>(sw, "Answers needed").SelectedIndex = 1; // any 2
+                Named<NumericUpDown>(sw, "Waiting period hours").Value = 3;
+                Named<TextBox>(sw, "Master password for security questions").Text = "not my password";
+                await RealClick(Named<Button>(sw, "Save security questions"), 300);
+                var st = Named<TextBlock>(sw, "Security questions status");
+                if (!await Until(() => st.Text is { Length: > 0 } t && t != "Saving…", 20) || st.Text!.StartsWith("Security questions are on")) throw new InvalidOperationException("wrong master password accepted: " + st.Text);
+                notes.Add("wrong master password refused (" + st.Text + ")");
+                Named<TextBox>(sw, "Security answer 1").Text = "Lakeview";
+                Named<TextBox>(sw, "Security answer 2").Text = "Bruno";
+                Named<TextBox>(sw, "Security answer 3").Text = "Red Comet";
+                Named<TextBox>(sw, "Master password for security questions").Text = master;
+                await RealClick(Named<Button>(sw, "Save security questions"), 300);
+                if (!await Until(() => st.Text?.StartsWith("Security questions are on") == true, 30)) throw new InvalidOperationException("questions not saved: " + st.Text);
+                Shot(sw, Path.Combine(outDir, "settings-wallet-questions.png"));
+                notes.Add(st.Text!);
+                sw.Close(); await Delay(300);
+                var vaultText = File.ReadAllText(Path.Combine(ExtensionCatalog.DataFolderFor("ledge.wallet"), "wallet.vault"));
+                if (vaultText.Contains("Lakeview", StringComparison.OrdinalIgnoreCase) || vaultText.Contains("Harbor")) throw new InvalidOperationException("answers or master password readable in the vault file");
+                notes.Add("answers and the kept master password aren't readable in the file");
+
+                var host = bar.ShowPanel("ext:ledge.wallet/wallet")!; await Delay(600);
+                await RealClick(Named<Button>(host, "Lock wallet"), 400);
+                await RealClick(Named<Button>(host, "Use security questions"), 400);
+                Named<TextBox>(host, "Answer 1").Text = "lakeview"; Named<TextBox>(host, "Answer 2").Text = "Rex"; Named<TextBox>(host, "Answer 3").Text = "blue";
+                await RealClick(Named<Button>(host, "Check security answers"), 300);
+                if (!await Until(() => Texts(host).Contains("aren't right"), 30)) throw new InvalidOperationException("1 right answer accepted: " + Texts(host));
+                notes.Add("only 1 right answer: refused");
+                Named<TextBox>(host, "Answer 1").Text = "  LAKEVIEW "; Named<TextBox>(host, "Answer 2").Text = "wrong"; Named<TextBox>(host, "Answer 3").Text = "red comet";
+                await RealClick(Named<Button>(host, "Check security answers"), 300);
+                if (!await Until(() => Texts(host).Contains("answer the questions again after"), 30)) throw new InvalidOperationException("2 right answers didn't start the wait: " + Texts(host));
+                notes.Add("2 right (case and spaces ignored): waiting period of 3 hours started, wallet still locked");
+                shift.SetValue(null, TimeSpan.FromHours(1));
+                Named<TextBox>(host, "Answer 1").Text = "Lakeview"; Named<TextBox>(host, "Answer 2").Text = "Bruno"; Named<TextBox>(host, "Answer 3").Text = "Red Comet";
+                await RealClick(Named<Button>(host, "Check security answers"), 300);
+                if (!await Until(() => Texts(host).Contains("waiting period isn't over"), 30)) throw new InvalidOperationException("opened early: " + Texts(host));
+                notes.Add("1 hour later: still waiting");
+                shift.SetValue(null, TimeSpan.FromHours(3.1));
+                host = bar.ShowPanel("ext:ledge.wallet/wallet")!; await Delay(600);
+                if (!host.GetLogicalDescendants<Button>().Any(b => Avalonia.Automation.AutomationProperties.GetName(b) == "Check security answers"))
+                    await RealClick(Named<Button>(host, "Use security questions"), 400);
+                if (!Texts(host).Contains("waiting period is over")) throw new InvalidOperationException("no 'waiting period is over' note: " + Texts(host));
+                Named<TextBox>(host, "Answer 1").Text = "Lakeview"; Named<TextBox>(host, "Answer 2").Text = "Bruno"; Named<TextBox>(host, "Answer 3").Text = "";
+                await RealClick(Named<Button>(host, "Check security answers"), 300);
+                if (!await Until(() => host.GetLogicalDescendants<SelectableTextBlock>().Any(t => Avalonia.Automation.AutomationProperties.GetName(t) == "Recovered master password"), 30)) throw new InvalidOperationException("didn't open after the wait: " + Texts(host));
+                await RealClick(Named<Button>(host, "Show recovered master password"), 300);
+                if (Named<SelectableTextBlock>(host, "Recovered master password").Text != master) throw new InvalidOperationException("shown password differs");
+                Shot(host, Path.Combine(outDir, "panel-wallet-recovered.png"));
+                await RealClick(Named<Button>(host, "Recovered password done"), 400);
+                if (!host.GetLogicalDescendants<Control>().Any(c => Avalonia.Automation.AutomationProperties.GetName(c)?.StartsWith("Password entry") == true)) throw new InvalidOperationException("entries not shown after recovery");
+                notes.Add("after 3 hours, answered again: wallet opened and showed the forgotten master password");
+                return string.Join("; ", notes);
+            }
+            finally { shift.SetValue(null, TimeSpan.Zero); bar.OpenFlyout?.Hide(); SettingsWindow.Current?.Close(); }
+        });
+
+        await Step("2.9 backup point: save an encrypted .ledgebackup, wrong password refused, restore with password stages it, questions need the waiting period, restart applies it", async () =>
+        {
+            var notes = new List<string>();
+            var dir = Path.Combine(outDir, "backup-test"); if (Directory.Exists(dir)) Directory.Delete(dir, true); Directory.CreateDirectory(dir);
+            var file = Path.Combine(dir, "Ledge-backup" + LedgeBackup.FileExtension);
+            var picks = new Queue<string>();
+            SettingsWindow.FakeBackupPicker = _ => picks.Count > 0 ? picks.Dequeue() : null;
+            var pending = Path.Combine(AppPaths.DataDir, ".restore-pending");
+            async Task<bool> Until(Func<bool> f, int seconds) { for (var i = 0; i < seconds * 10; i++) { if (f()) return true; await Delay(100); } return f(); }
+            try
+            {
+                SettingsWindow.ShowPage("backup"); await Delay(900);
+                var sw = SettingsWindow.Current!;
+                var status = Named<TextBlock>(sw, "Backup status");
+                Named<TextBox>(sw, "Backup password").Text = "short";
+                Named<TextBox>(sw, "Repeat backup password").Text = "short";
+                picks.Enqueue(file);
+                await RealClick(Named<Button>(sw, "Save backup point"), 400);
+                if (File.Exists(file) || string.IsNullOrEmpty(status.Text)) throw new InvalidOperationException("short password accepted: " + status.Text);
+                picks.Clear();
+                const string bpw = "Orchid tunnel 58 piano";
+                Named<TextBox>(sw, "Backup password").Text = bpw;
+                Named<TextBox>(sw, "Repeat backup password").Text = bpw;
+                Named<CheckBox>(sw, "Backup security questions on").IsChecked = true; await Delay(200);
+                Named<TextBox>(sw, "Backup answer 1").Text = "Lakeview";
+                Named<TextBox>(sw, "Backup answer 2").Text = "Bruno";
+                Named<TextBox>(sw, "Backup question 3").Text = "Name of my first bicycle?";
+                Named<TextBox>(sw, "Backup answer 3").Text = "Red Comet";
+                Named<NumericUpDown>(sw, "Backup waiting period hours").Value = 3;
+                picks.Enqueue(file);
+                await RealClick(Named<Button>(sw, "Save backup point"), 400);
+                if (!await Until(() => status.Text?.StartsWith("Backup point saved") == true, 60)) throw new InvalidOperationException("backup not saved: " + status.Text);
+                var raw = File.ReadAllBytes(file);
+                var head = System.Text.Encoding.ASCII.GetString(raw, 0, 13);
+                if (!head.StartsWith("LEDGEBACKUP1")) throw new InvalidOperationException("header " + head);
+                var all = System.Text.Encoding.Latin1.GetString(raw);
+                if (all.Contains("settings.json") || all.Contains("Lakeview") || all.Contains("history.json")) throw new InvalidOperationException("backup not encrypted");
+                notes.Add($"saved {new FileInfo(file).Length / 1024} KB, short password refused, contents encrypted ({status.Text!.Split('(').Last().TrimEnd(')', '.')})");
+                Shot(sw, Path.Combine(outDir, "settings-backup.png"));
+
+                picks.Enqueue(file);
+                await RealClick(Named<Button>(sw, "Choose backup file"), 400);
+                var info = Named<TextBlock>(sw, "Backup file info").Text ?? "";
+                if (!info.Contains("Security questions: 3 of 3, 3-hour wait")) throw new InvalidOperationException("info: " + info);
+                Named<TextBox>(sw, "Restore password").Text = "Orchid tunnel 58 pianoX";
+                await RealClick(Named<Button>(sw, "Restore with password"), 300);
+                if (!await Until(() => status.Text?.Contains("doesn't open") == true, 30)) throw new InvalidOperationException("wrong password: " + status.Text);
+                notes.Add("file info read; wrong password refused");
+                foreach (var (i, a) in new[] { (1, "Lakeview"), (2, "Bruno"), (3, "Red Comet") }) Named<TextBox>(sw, "Restore answer " + i).Text = a;
+                await RealClick(Named<Button>(sw, "Check restore answers"), 300);
+                if (!await Until(() => status.Text is { } t && t != "Checking…" && t.Length > 0, 30) || Directory.Exists(pending)) throw new InvalidOperationException("questions opened it at once: " + status.Text);
+                notes.Add("right answers start the waiting period (" + status.Text + ")");
+                SettingsWindow.BackupTestClockShift = TimeSpan.FromHours(3.1);
+                foreach (var (i, a) in new[] { (1, "Lakeview"), (2, "Bruno"), (3, "Red Comet") }) Named<TextBox>(sw, "Restore answer " + i).Text = a;
+                await RealClick(Named<Button>(sw, "Check restore answers"), 300);
+                if (!await Until(() => status.Text?.StartsWith("Ready:") == true, 60)) throw new InvalidOperationException("after the wait: " + status.Text);
+                if (!File.Exists(Path.Combine(pending, ".ready")) || !File.Exists(Path.Combine(pending, "settings.json"))) throw new InvalidOperationException("restore not staged");
+                notes.Add("after 3 hours the answers unpacked it, ready for the restart");
+                Directory.Delete(pending, true);
+                Named<TextBox>(sw, "Restore password").Text = bpw;
+                await RealClick(Named<Button>(sw, "Restore with password"), 300);
+                if (!await Until(() => status.Text?.StartsWith("Ready:") == true, 60)) throw new InvalidOperationException("password restore: " + status.Text);
+                if (!Named<Button>(sw, "Restart to finish restore").IsVisible) throw new InvalidOperationException("no restart button");
+                notes.Add("password restore staged; 'Restart Ledge now to finish' shown");
+                Shot(sw, Path.Combine(outDir, "settings-backup-restore.png"));
+
+                // what a restart does, on a copy (this run's own data stays for the restart check)
+                var copy = Path.Combine(dir, "data-copy"); Directory.CreateDirectory(copy);
+                File.WriteAllText(Path.Combine(copy, "settings.json"), "{\"changed\":true}");
+                Directory.Move(pending, Path.Combine(copy, ".restore-pending"));
+                var aside = LedgeBackup.ApplyPendingRestore(copy) ?? throw new InvalidOperationException("restart didn't apply it");
+                if (File.ReadAllText(Path.Combine(copy, "settings.json")).Contains("\"changed\"")) throw new InvalidOperationException("settings not replaced");
+                if (!File.Exists(Path.Combine(aside, "settings.json"))) throw new InvalidOperationException("old data not kept");
+                if (!File.Exists(Path.Combine(copy, "extension-data", "ledge.wallet", "wallet.vault"))) throw new InvalidOperationException("wallet not in the backup");
+                notes.Add("restart step: backup's files replaced the data, old data kept in " + Path.GetFileName(aside) + ", wallet included");
+                return string.Join("; ", notes);
+            }
+            finally
+            {
+                SettingsWindow.FakeBackupPicker = null; SettingsWindow.BackupTestClockShift = TimeSpan.Zero;
+                if (Directory.Exists(pending)) Directory.Delete(pending, true);
+                var reqs = Path.Combine(AppPaths.DataDir, "backup-requests.json"); if (File.Exists(reqs)) File.Delete(reqs);
+                SettingsWindow.Current?.Close();
+            }
+        });
+
         if (OperatingSystem.IsWindows()) await Step("clipboard text round-trip", async () =>
         {
             var token = "ledge-selftest-" + Guid.NewGuid().ToString("N")[..8];
@@ -2720,7 +3697,8 @@ public static class SelfTest
             if (pill.Opacity < 0.99 || pill.Bounds.Height < 15) throw new InvalidOperationException($"pill not shown ({pill.Opacity}, {pill.Bounds})");
             var cards = ((Control)w.Content!).GetLogicalDescendants<Border>().Where(b => b.Classes.Contains("settingscard")).ToList();
             if (cards.Count < 8) throw new InvalidOperationException($"only {cards.Count} WinUI cards");
-            if (cards[0].BorderThickness != new Thickness(1) || cards[0].CornerRadius != new CornerRadius(4)) throw new InvalidOperationException("card stroke/corners not WinUI");
+            // UI1 (2.9.0_UI1): cards are borderless surfaces with the design system's corner radius
+            if (cards[0].BorderThickness != new Thickness(0) || cards[0].CornerRadius != new CornerRadius(Look.Radius)) throw new InvalidOperationException($"card not a borderless UI1 surface ({cards[0].BorderThickness}, {cards[0].CornerRadius})");
             var root = (Border)w.Content!;
             var backdrop = w.HasMica ? "Mica" : root.Background is Avalonia.Media.ISolidColorBrush sb ? "solid " + sb.Color : "none";
             if (!w.HasMica && backdrop == "none") throw new InvalidOperationException("no backdrop fallback");
@@ -2752,7 +3730,7 @@ public static class SelfTest
             }
             if ((box.Text ?? "") != "accent") { box.Text = "accent"; await Delay(500); }
             var first = w.LastSearch.FirstOrDefault() ?? throw new InvalidOperationException("no results for 'accent'");
-            if (first.Title != "Accent colour" || first.PageId != "personalization") throw new InvalidOperationException($"first result {first.PageId}/{first.Title}");
+            if (first.Title != "Accent colour" || first.PageId != "appearance") throw new InvalidOperationException($"first result {first.PageId}/{first.Title}");
             Shot((Visual)w.Content!, Path.Combine(outDir, "settings-win11-search.png"));
             if (OperatingSystem.IsLinux() && File.Exists("/usr/bin/import"))
             {
@@ -2761,7 +3739,7 @@ public static class SelfTest
                 await cap.WaitForExitAsync();
             }
             w.GoTo(first); await Delay(800);
-            if (w.CurrentPage != "personalization") throw new InvalidOperationException("opened " + w.CurrentPage);
+            if (w.CurrentPage != "appearance") throw new InvalidOperationException("opened " + w.CurrentPage);
             if (!w.BackEnabled) throw new InvalidOperationException("Back not enabled");
             box.Text = "keep awake"; await Delay(400);
             var awake = w.LastSearch.FirstOrDefault()?.PageId;
@@ -2783,7 +3761,7 @@ public static class SelfTest
             var sysSource = Win11.AccentSource; var sys = Res();
             AppHost.Settings.AccentColor = "#e3008c"; AppHost.SaveSettings(); await Delay(500);
             var custom = Res(); var customSource = Win11.AccentSource; var saved = AppHost.Settings.AccentColor;
-            SettingsWindow.ShowPage("personalization"); await Delay(900);
+            SettingsWindow.ShowPage("appearance"); await Delay(900);
             var w = SettingsWindow.Current ?? throw new InvalidOperationException("not shown");
             var toggle = ((Control)w.Content!).GetLogicalDescendants<ToggleSwitch>().FirstOrDefault(t => t.IsChecked == true);
             Shot((Visual)w.Content!, Path.Combine(outDir, "settings-win11-accent-pink.png"));
@@ -2821,6 +3799,413 @@ public static class SelfTest
             if (realized > 60) throw new InvalidOperationException($"{realized} rows built for {total} items: not virtualized");
             return $"{total} items in Earlier, {realized} rows built, panel open + 900 ms wait = {ms} ms";
         });
+        await Step("2.8.1 hug space grows with the clock: seconds on, a Hug date space never scrolls when the bar has room", async () =>
+        {
+            var st = AppHost.Settings; var bar = App.Bar!;
+            var oldSec = st.ShowSeconds;
+            var res = new List<string>();
+            foreach (var floating in new[] { false, true })
+            {
+                st.ShowSeconds = false; st.Floating = floating; AppHost.SaveSettings(); await Delay(900);
+                st.ShowSeconds = true; AppHost.SaveSettings(); await Delay(400);
+                for (var t = 0; t < 4; t++)
+                {
+                    await Delay(1000);
+                    var clockRx = new System.Text.RegularExpressions.Regex(@"\d:\d\d:\d\d");
+                    var dateSpaces = ((Visual)bar.Content!).GetVisualDescendants().OfType<SpaceScroller>()
+                        .Where(x => x.GetVisualDescendants().OfType<TextBlock>().Any(tb => clockRx.IsMatch(tb.Text ?? ""))).ToList();
+                    if (dateSpaces.Count == 0) throw new InvalidOperationException((floating ? "island" : "docked bar") + ": no space shows the clock with seconds");
+                    if (dateSpaces.Any(x => x.Overflows)) throw new InvalidOperationException((floating ? "island" : "docked bar") + ": the Hug date space scrolls with seconds on");
+                }
+                Shot((Visual)bar.Content!, Path.Combine(outDir, floating ? "hug-seconds-island.png" : "hug-seconds-bar.png"));
+                res.Add(floating ? "island" : "docked");
+            }
+            st.Floating = false; st.ShowSeconds = oldSec; AppHost.SaveSettings(); await Delay(600);
+            return "no scrolling on " + string.Join(" and ", res) + " over 4 s of ticking seconds";
+        });
+        await Step("2.8 profiles and spaces: profile space pinned first, More last, every Hug/Fill and position on bottom and side bars, a long space scrolls inside itself, island limits, profiles switched and edited", async () =>
+        {
+            var notes = new List<string>();
+            var st = AppHost.Settings;
+            var before = (st.Thickness, st.Edge, st.Floating, st.Style, st.IslandOrientation, st.PanelPosition, Profiles: st.Profiles.Select(p => p.Clone(p.Name).Also(c => c.Id = p.Id)).ToList(), st.ActiveProfile, st.SmartBar, Enabled: st.EnabledSills.ToList(), st.ShowLabels, st.OneToolPerProfile);
+            try
+            {
+                bar.OpenFlyout?.Hide();
+                st.Floating = false; st.Style = BarStyle.Full;
+                Rect In(Control c) { var p = c.TranslatePoint(new Point(0, 0), bar) ?? new Point(-9999, -9999); return new Rect(p, c.Bounds.Size); }
+                List<SpaceScroller> Spaces() => bar.GetVisualDescendants().OfType<SpaceScroller>().ToList();
+                Button? ByName(string name) => bar.GetVisualDescendants().OfType<Button>().FirstOrDefault(x => Avalonia.Automation.AutomationProperties.GetName(x) == name);
+                var test = new BarProfile
+                {
+                    Name = "Test", Tagline = "Self-test",
+                    Spaces =
+                    {
+                        new BarSpaceDef { Name = "Tools", Items = { "alltools", "clipboard", "launcher", "units", "url", "color", "text" } },
+                        new BarSpaceDef { Name = "Media", Items = { "media", "pomodoro" } },
+                        new BarSpaceDef { Name = "Date", Items = { "calendar" } },
+                    },
+                };
+                foreach (var id in test.AllItems.Where(i => i != "alltools")) if (!st.EnabledSills.Contains(id)) st.EnabledSills.Add(id);
+                st.Profiles.Add(test); st.ActiveProfile = test.Id;
+                st.ContextAware = false;
+                var combos = 0;
+                foreach (var edge in new[] { DockEdge.Bottom, DockEdge.Left })
+                    foreach (var pos in Enum.GetValues<SectionPosition>())
+                        for (var mask = 0; mask < 8; mask++)
+                        {
+                            st.Edge = edge; st.PanelPosition = pos;
+                            for (var i = 0; i < 3; i++) { test.Spaces[i].Width = (mask >> i & 1) == 1 ? SectionWidth.Fill : SectionWidth.Hug; test.Spaces[i].Align = (SectionPosition)((i + combos) % 3); }
+                            test.ShowProfileSpace = combos % 5 != 4;
+                            AppHost.SaveSettings();
+                            await Delay(120);
+                            var vertical = edge == DockEdge.Left;
+                            var what = $"{edge} panel {pos} widths {string.Join("", test.Spaces.Select(x => x.Width == SectionWidth.Fill ? 'F' : 'H'))} profile space {(test.ShowProfileSpace ? "on" : "off")}";
+                            var barRect = new Rect(bar.Bounds.Size); var len = vertical ? barRect.Height : barRect.Width;
+                            if (combos == 0) notes.Add($"[bar at start: W {bar.Width:0} client {bar.ClientSize} docked {bar.DockedRect}]");
+                            var row = bar.Row ?? throw new InvalidOperationException("no row");
+                            if (BarRowMath.Bad(row.Slots, len, 1.5)) throw new InvalidOperationException("parts overlap or leave the bar: " + what + " " + string.Join(",", row.Slots));
+                            var sc = Spaces();
+                            if (sc.Count != 3) throw new InvalidOperationException($"{sc.Count} spaces shown: {what}");
+                            var rects = sc.Select(In).ToList();
+                            foreach (var r in rects) if (r.Width < 1 || r.Height < 1 || !barRect.Inflate(1).Contains(r)) throw new InvalidOperationException($"a space is gone or off the bar: {what} {r}");
+                            double S(Rect r) => vertical ? r.Y : r.X; double E(Rect r) => vertical ? r.Bottom : r.Right;
+                            for (var i = 0; i < 2; i++) if (E(rects[i]) > S(rects[i + 1]) + 1.5) throw new InvalidOperationException($"spaces overlap or are out of order: {what}");
+                            var more = In(ByName("More") ?? throw new InvalidOperationException("More missing"));
+                            if (Math.Abs(E(more) - len) > 8) throw new InvalidOperationException($"More is not last: {what} {more}");
+                            if (E(rects[2]) > S(more) + 1) throw new InvalidOperationException("a space covers More: " + what);
+                            if (test.ShowProfileSpace)
+                            {
+                                var prof = In(ByName("Profile Test") ?? throw new InvalidOperationException("profile space missing: " + what));
+                                if (E(prof) > S(rects[0]) + 1.5) throw new InvalidOperationException("profile space not first: " + what);
+                            }
+                            else if (ByName("Profile Test") != null) throw new InvalidOperationException("hidden profile space shown");
+                            if (!rects[0].Inflate(1).Contains(In(ByName("All tools")!))) throw new InvalidOperationException("All tools hidden: " + what);
+                            var anyFill = mask != 0;
+                            var used = E(rects[2]) - (test.ShowProfileSpace ? S(row.Slots[0].Size > 0 ? new Rect(vertical ? 0 : row.Slots[0].Start, vertical ? row.Slots[0].Start : 0, 1, 1) : rects[0]) : S(rects[0]));
+                            if (anyFill && Math.Abs(E(rects[2]) - row.Slots[^1].Start) > 2) throw new InvalidOperationException("Fill doesn't fill: " + what);
+                            if (!anyFill && pos == SectionPosition.Left && row.Slots[0].Start > 1) throw new InvalidOperationException("row not at the start: " + what);
+                            if (!anyFill && pos == SectionPosition.Right && Math.Abs(row.Slots[3].End - row.Slots[4].Start) > 1.5) throw new InvalidOperationException("row not at the end: " + what);
+                            if (!anyFill && pos == SectionPosition.Center && Math.Abs(row.Slots[0].Start - (row.Slots[4].Start - row.Slots[3].End)) > 2) throw new InvalidOperationException("row not centred: " + what);
+                            foreach (var x in sc) if (x.Overflows)
+                            {
+                                await Delay(400);
+                                if (!x.Overflows) continue;
+                                var diag = $"bar W {bar.Width:0} MaxW {bar.MaxWidth:0} STC {bar.SizeToContent} client {bar.ClientSize} pos {bar.Position} docked {bar.DockedRect} len {len:0} slots {string.Join(",", row.Slots.Select(q => $"{q.Start:0}+{q.Size:0}"))} relayouts {x.Relayouts} items {string.Join(",", ((x.Viewer.Content as Panel)?.Children ?? new Avalonia.Controls.Controls()).Select(k => $"{k.GetType().Name}:{k.Bounds.Width:0}/{k.DesiredSize.Width:0}"))}";
+                                row.InvalidateMeasure(); await Delay(400);
+                                throw new InvalidOperationException("a space scrolls although everything fits: " + what + " " + diag + " | after re-measure overflows=" + x.Overflows + " " + string.Join(" | ", sc.Select(y => $"extent {y.Viewer.Extent.Width:0} viewport {y.Viewer.Viewport.Width:0}")));
+                            }
+                            if (combos % 12 == 0) Shot((Visual)bar.Content!, Path.Combine(outDir, $"profile-{edge}-{pos}-{mask}.png"));
+                            combos++;
+                        }
+                notes.Add($"{combos} combinations (bottom and left bar × panel Left/Center/Right × Hug/Fill for 3 spaces, tools left/centre/right, profile space on/off): profile space first, spaces in order without overlap, More last, nothing off the bar, Fill fills, position places the row");
+
+                // a space with too many tools scrolls inside itself; the others stay whole
+                st.Thickness = 40; st.ShowLabels = true; st.SmartBar = false; st.PanelPosition = SectionPosition.Left;
+                foreach (var x in test.Spaces) x.Width = SectionWidth.Hug;
+                test.ShowProfileSpace = true;
+                test.Spaces[0].Items = new[] { "alltools" }.Concat(LedgeSettings.AllSills.Where(id => id is not ("media" or "pomodoro" or "calendar"))).ToList();
+                foreach (var id in test.Spaces[0].Items.Where(i => i != "alltools")) if (!st.EnabledSills.Contains(id)) st.EnabledSills.Add(id);
+                foreach (var edge in new[] { DockEdge.Bottom, DockEdge.Left })
+                {
+                    st.Edge = edge; AppHost.SaveSettings(); await Delay(600);
+                    var vertical = edge == DockEdge.Left;
+                    var sc = Spaces();
+                    var tools = sc[0];
+                    if (!tools.Overflows) throw new InvalidOperationException($"{edge}: tools space didn't overflow");
+                    if (sc.Skip(1).Any(x => x.Overflows)) throw new InvalidOperationException($"{edge}: a short space scrolls");
+                    if (!tools.NextButton.IsVisible || !tools.PreviousButton.IsVisible || !tools.Indicator.IsEffectivelyVisible) throw new InvalidOperationException($"{edge}: arrows or line missing");
+                    var line = vertical ? tools.Indicator.Bounds.Width : tools.Indicator.Bounds.Height;
+                    if (line > 2.5) throw new InvalidOperationException($"{edge}: scroll line is {line} px thick");
+                    var barRect = new Rect(bar.Bounds.Size);
+                    var date = In(sc[2]); var more = In(ByName("More")!); var prof = In(ByName("Profile Test")!);
+                    foreach (var (n, r) in new[] { ("date", date), ("More", more), ("profile", prof) }) if (!barRect.Inflate(1).Contains(r)) throw new InvalidOperationException($"{edge}: {n} pushed off the bar {r}");
+                    if (tools.PreviousButton.IsEnabled) throw new InvalidOperationException($"{edge}: back arrow on at the start");
+                    var o0 = vertical ? tools.Viewer.Offset.Y : tools.Viewer.Offset.X;
+                    await Delay(400); // let the row settle before clicking (a re-layout can move the arrow mid-click)
+                    await RealClick(tools.NextButton, 400);
+                    var o1 = vertical ? tools.Viewer.Offset.Y : tools.Viewer.Offset.X;
+                    if (o1 <= o0) throw new InvalidOperationException($"{edge}: the ▶ arrow didn't scroll ({LastClickNote}; o0 {o0:0} o1 {o1:0} extent {tools.Viewer.Extent} viewport {tools.Viewer.Viewport} relayouts {tools.Relayouts})");
+                    if (!tools.PreviousButton.IsEnabled) throw new InvalidOperationException($"{edge}: back arrow still off");
+                    var wheeled = await RealWheel(tools.Viewer, new Point(20, 10), 2, up: false);
+                    var o2 = vertical ? tools.Viewer.Offset.Y : tools.Viewer.Offset.X;
+                    if (wheeled && o2 <= o1 && o1 < (vertical ? tools.Viewer.Extent.Height - tools.Viewer.Viewport.Height : tools.Viewer.Extent.Width - tools.Viewer.Viewport.Width) - 1) throw new InvalidOperationException($"{edge}: the wheel didn't scroll (o0 {o0:0} o1 {o1:0} o2 {o2:0} extent {tools.Viewer.Extent} viewport {tools.Viewer.Viewport} relayouts {tools.Relayouts})");
+                    Shot((Visual)bar.Content!, Path.Combine(outDir, $"profile-overflow-{edge}.png"));
+                    var t = vertical ? $"{tools.Viewer.Extent.Height:0} px of tools in {tools.Viewer.Viewport.Height:0}" : $"{tools.Viewer.Extent.Width:0} px of tools in {tools.Viewer.Viewport.Width:0}";
+                    notes.Add($"{edge}: {t}; only that space scrolls (arrows, {line:0} px line, real click on ▶{(wheeled ? ", real wheel" : "")}); profile space, date and More stay whole");
+                }
+
+                // floating island: all spaces Hug, at most 75% of the screen wide / 90% high
+                st.Floating = true; st.IslandOrientation = IslandOrientation.Horizontal; st.IslandMinimized = false; st.IslandHidden = false;
+                test.Spaces[0].Width = SectionWidth.Fill;
+                AppHost.SaveSettings(); await Delay(1500);
+                var screen = bar.Screens.Primary ?? bar.Screens.All[0];
+                var wa = screen.WorkingArea;
+                var ir = bar.IslandRect;
+                if (ir.Width > wa.Width * BarWindow.IslandMaxWidth + 2) throw new InvalidOperationException($"island {ir.Width} px wide on a {wa.Width} px screen");
+                if (!Spaces()[0].Overflows) throw new InvalidOperationException("long space on the island doesn't scroll");
+                if (ByName("More") is not { } im || !new Rect(bar.Bounds.Size).Inflate(1).Contains(In(im))) throw new InvalidOperationException("More not on the island");
+                Shot((Visual)bar.Content!, Path.Combine(outDir, "profile-island.png"));
+                st.IslandOrientation = IslandOrientation.Vertical; AppHost.SaveSettings(); await Delay(1500);
+                var vr = bar.IslandRect;
+                if (vr.Height > wa.Height * 0.9 + 2) throw new InvalidOperationException($"vertical island {vr.Height} px on {wa.Height}");
+                notes.Add($"island: {ir.Width}/{wa.Width} px wide (≤75%), vertical {vr.Height}/{wa.Height} px (≤90%), Fill ignored, long space scrolls inside");
+                st.Floating = false; st.IslandOrientation = IslandOrientation.Horizontal; st.Thickness = before.Thickness; st.ShowLabels = false; st.SmartBar = true;
+                test.Spaces[0].Items = new() { "alltools", "clipboard", "launcher", "units" };
+                st.Edge = DockEdge.Bottom; AppHost.SaveSettings(); await Delay(500);
+
+                // profiles: make, switch through the profile space, tool placement, smart bar uses the All tools space
+                var focus = BarWindow.CreateProfile("Focus", new() { new BarSpaceDef { Name = "Focus", Width = SectionWidth.Fill, Align = SectionPosition.Center, Items = { "pomodoro", "calendar" } } });
+                await Delay(400);
+                if (ByName("Profile Focus") == null) throw new InvalidOperationException("new profile not on the bar");
+                if (ByName("All tools") != null) throw new InvalidOperationException("All tools shown in a profile without it");
+                var ids = bar.BarOrderIds.Except(bar.ActiveTools).ToList();
+                if (!ids.SequenceEqual(new[] { "pomodoro", "calendar" })) throw new InvalidOperationException("Focus shows " + string.Join(",", ids));
+                bar.ShowPanel("units"); await Delay(500); bar.OpenFlyout?.Hide(); await Delay(400);
+                if (!bar.ActiveTools.Contains("units")) throw new InvalidOperationException("used tool didn't come to the front in a profile without All tools");
+                var profBtn = ByName("Profile Focus")!;
+                await RealClick(profBtn, 500);
+                var menu = BarWindow.LastProfileMenu;
+                if (menu == null || !menu.IsOpen) throw new InvalidOperationException("clicking the profile space didn't open the profile menu");
+                if (!menu.Items.OfType<MenuItem>().Any(i => Avalonia.Automation.AutomationProperties.GetName(i) == "Switch to profile Test")) throw new InvalidOperationException("profile menu has no switch item");
+                Shot((Visual)bar.Content!, Path.Combine(outDir, "profile-menu.png"));
+                menu.Close(); await Delay(200);
+                BarWindow.SwitchProfile(test.Id); await Delay(400);
+                if (st.ActiveProfile != test.Id || ByName("Profile Test") == null) throw new InvalidOperationException("switching back failed");
+                // tool placement: one tool per profile moves it
+                BarWindow.PutInSpace("units", test.Spaces[1], true); await Delay(300);
+                if (test.Spaces[0].Items.Contains("units") || !test.Spaces[1].Items.Contains("units")) throw new InvalidOperationException("one tool per profile didn't move the tool");
+                st.OneToolPerProfile = false;
+                BarWindow.PutInSpace("units", test.Spaces[0], true); await Delay(300);
+                if (!test.Spaces[0].Items.Contains("units") || !test.Spaces[1].Items.Contains("units")) throw new InvalidOperationException("tool not in both spaces with the setting off");
+                if (bar.BarOrderIds.Count(x => x == "units") != 1) throw new InvalidOperationException("a tool in two spaces shows twice");
+                st.OneToolPerProfile = true; AppHost.SaveSettings(); await Delay(200);
+                if (test.AllItems.Count(x => x == "units") != 1) throw new InvalidOperationException("turning the setting on didn't remove the second copy");
+                BarWindow.TogglePinned("units"); await Delay(300);
+                if (st.IsKept("units")) throw new InvalidOperationException("take off the bar failed");
+                var reloaded = LedgeSettings.Load();
+                if (reloaded.ActiveProfile != test.Id || reloaded.Profiles.Count(x => x.Name is "Test" or "Focus") != 2 || reloaded.CurrentProfile.Spaces.Count != 3) throw new InvalidOperationException("profiles not saved");
+                notes.Add("profiles: new profile with one Fill space (date inside) shown, used tool comes to the front, switched back, one tool per profile moves a tool (off: two spaces, shown once), take off the bar, saved");
+
+                // Settings › Profiles & spaces
+                SettingsWindow.ShowPage("profiles"); await Delay(1200);
+                var w = SettingsWindow.Current ?? throw new InvalidOperationException("settings not open");
+                var root = (Control)w.Content!;
+                await RealClick(Named<Button>(root, "Add space"), 600);
+                if (test.Spaces.Count != 4) throw new InvalidOperationException("Add space made " + test.Spaces.Count);
+                root = (Control)w.Content!;
+                await RealClick(Named<Button>(root, "Fill width of Space 4"), 500);
+                if (test.Spaces[3].Width != SectionWidth.Fill) throw new InvalidOperationException("width not set");
+                root = (Control)w.Content!;
+                var addBtn = Named<Button>(root, "Add tool to Space 4");
+                await RealClick(addBtn, 500);
+                var addItem = (addBtn.Flyout as MenuFlyout)?.Items.OfType<MenuItem>().FirstOrDefault(m => Avalonia.Automation.AutomationProperties.GetName(m) == "Add Color picker to Space 4") ?? throw new InvalidOperationException("add-tool menu has no Color picker");
+                addItem.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent)); (addBtn.Flyout as MenuFlyout)?.Hide(); await Delay(500);
+                if (!test.Spaces[3].Items.Contains("color") || test.Spaces[0].Items.Contains("color")) throw new InvalidOperationException("adding a tool from Settings failed");
+                root = (Control)w.Content!;
+                await RealClick(Named<Button>(root, "Panel position Right"), 400);
+                if (st.PanelPosition != SectionPosition.Right) throw new InvalidOperationException("panel position not set");
+                root = (Control)w.Content!;
+                var nameBox = Named<TextBox>(root, "Profile name"); nameBox.Text = "Tested"; root.Focus(); nameBox.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(InputElement.LostFocusEvent)); await Delay(400);
+                if (test.Name != "Tested") throw new InvalidOperationException("rename failed");
+                root = (Control)w.Content!;
+                Named<Control>(root, "Bar preview").BringIntoView(); await Delay(300);
+                Shot(w, Path.Combine(outDir, "settings-profiles.png"));
+                Named<Control>(root, "Add space").BringIntoView(); await Delay(300);
+                Shot(w, Path.Combine(outDir, "settings-profiles-spaces.png"));
+                root = (Control)w.Content!;
+                await RealClick(Named<Button>(root, "Delete space Space 4"), 500);
+                if (test.Spaces.Count != 3) throw new InvalidOperationException("delete space failed");
+                w.Close();
+                notes.Add("Settings: add space, Fill, add a tool from the menu (moved out of its other space), panel position, rename profile, delete space");
+                return string.Join("; ", notes);
+            }
+            finally
+            {
+                SettingsWindow.Current?.Close();
+                st.Thickness = before.Thickness; st.Edge = before.Edge; st.Floating = before.Floating; st.Style = before.Style; st.IslandOrientation = before.IslandOrientation; st.PanelPosition = before.PanelPosition;
+                st.Profiles = before.Profiles; st.ActiveProfile = before.ActiveProfile; st.SmartBar = before.SmartBar; st.EnabledSills = before.Enabled; st.ShowLabels = before.ShowLabels; st.OneToolPerProfile = before.OneToolPerProfile;
+                AppHost.SaveSettings(); await Delay(400);
+            }
+        });
+        await Step("2.7 popups stay open: another window takes focus, launcher adds an app, settings saved", async () =>
+        {
+            var notes = new List<string>();
+            bar.Activate(); await Delay(300);
+            bar.ShowPanel("image"); await Delay(700);
+            if (bar.OpenFlyout == null) throw new InvalidOperationException("image popup didn't open");
+            // a file picker opened from the panel: the popup stops light-dismissing while it's up, then the bar gets the focus back
+            var pic = SolidPng(64, 48, SkiaSharp.SKColors.SteelBlue); var picPath = Path.Combine(Path.GetTempPath(), "ledge-hold.png"); File.WriteAllBytes(picPath, pic);
+            Ui.Images.ImageQueue.Clear();
+            // UI1: the panel is its own window, so even a window that takes the focus WITHOUT HoldPopup leaves it open
+            var first = bar.OpenFlyout;
+            var other = new Window { Width = 300, Height = 200, Title = "picker stand-in", Position = new PixelPoint(50, 50) };
+            other.Show(); other.Activate(); await Delay(800);
+            other.Close(); await Delay(200);
+            Ui.Images.ImageQueue.Add(new[] { picPath });
+            await Delay(700);
+            if (bar.OpenFlyout == null || bar.OpenFlyout != first || !first.IsOpen) throw new InvalidOperationException("panel closed when another window took the focus");
+            await BarWindow.HoldPopup(async () => { await Delay(200); return 0; });
+            if (!first.IsOpen) throw new InvalidOperationException("panel closed around a picker");
+            var tiles = bar.OpenPanel!.GetLogicalDescendants<TextBlock>().Count(t => t.Text == "ledge-hold.png");
+            notes.Add($"picker: popup kept open, picture shown at once ({tiles} tile)");
+            if (tiles != 1) throw new InvalidOperationException("picked picture not shown in the open panel");
+            bar.OpenFlyout?.Hide(); await Delay(300);
+            bar.ShowPanel("launcher"); await Delay(700);
+            var g = AppHost.Launcher.Groups.FirstOrDefault() ?? AppHost.Launcher.AddGroup("Test");
+            AppHost.Launcher.AddItem(g, "/usr/bin/xdotool"); await Delay(700);
+            notes.Add("after launcher added an app: " + (bar.OpenFlyout != null ? "open" : "CLOSED"));
+            AppHost.SaveSettings(); await Delay(700);
+            notes.Add("after settings saved: " + (bar.OpenFlyout != null ? "open" : "CLOSED"));
+            bar.OpenFlyout?.Hide();
+            var msg = string.Join("; ", notes);
+            if (msg.Contains("CLOSED")) throw new InvalidOperationException(msg);
+            return msg;
+        });
+        await Step("UI1 keyboard: arrow keys move a segmented choice, tiles only move the focus, Tab stays inside a tool panel, Esc closes it", async () =>
+        {
+            var picked = -1; var tilePicked = -1;
+            var seg = Kit.Segments(new[] { "One", "Two", "Three" }, 0, i => picked = i);
+            var tiles = Kit.Tiles(new[] { (Material.Icons.MaterialIconKind.Crop, "A", ""), (Material.Icons.MaterialIconKind.Crop, "B", ""), (Material.Icons.MaterialIconKind.Crop, "C", "") }, 0, i => tilePicked = i, 3);
+            var w = new Window { Width = 400, Height = 300, Content = U.Col(8, seg, tiles) };
+            w.Show(); await Delay(400);
+            void Press(Control c, Key k) => c.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = k, Source = c });
+            seg.Buttons[0].Focus(); Press(seg.Buttons[0], Key.Right); await Delay(100);
+            if (picked != 1 || seg.Selected != 1 || !seg.Buttons[1].IsFocused) throw new InvalidOperationException($"segmented right: picked {picked}");
+            Press(seg.Buttons[1], Key.Left); await Delay(100);
+            if (picked != 0) throw new InvalidOperationException("segmented left");
+            tiles.Buttons[0].Focus(); Press(tiles.Buttons[0], Key.Right); await Delay(100);
+            if (tilePicked != -1 || !tiles.Buttons[1].IsFocused) throw new InvalidOperationException("tile arrows acted or didn't move focus");
+            w.Close();
+            var bar = App.Bar!;
+            var host = bar.ShowPanel("currency") ?? throw new InvalidOperationException("no currency panel"); await Delay(800);
+            var panel = bar.OpenFlyout ?? throw new InvalidOperationException("panel not open");
+            var mode = KeyboardNavigation.GetTabNavigation((Control)panel.Content!);
+            if (mode != KeyboardNavigationMode.Cycle) throw new InvalidOperationException("Tab doesn't cycle: " + mode);
+            Press(host, Key.Escape); await Delay(600);
+            if (bar.OpenFlyout is { IsOpen: true }) throw new InvalidOperationException("Esc didn't close the panel");
+            return "segmented: Right/Left pick; tiles: arrows move focus only; tool panel: Tab cycles inside; Esc closes";
+        });
+        await Step("UI1 launcher: a missing app opens Ledge's own window (where it looked, why, find it again, search, launch settings, remove) and shows a warning badge", async () =>
+        {
+            var notes = new List<string>();
+            var prevTheme = Application.Current!.RequestedThemeVariant;
+            var dir = Path.Combine(Path.GetTempPath(), "ledge-missing-" + Guid.NewGuid().ToString("N")[..6]);
+            Directory.CreateDirectory(dir);
+            var store = AppHost.Launcher;
+            var g = store.AddGroup("Design apps");
+            var gone = store.AddItem(g, Path.Combine(dir, "Figma.exe"));
+            var gone2 = store.AddItem(g, Path.Combine(dir, "Old", "Sketchbook.exe"));
+            try
+            {
+                ToolHooks.LaunchItem!(gone); await Delay(800);
+                var w = ToolHooks.MissingWindow() ?? throw new InvalidOperationException("no window for a missing app");
+                var texts = w.GetLogicalDescendants<TextBlock>().Select(t => t.Text ?? "").ToList();
+                if (!texts.Contains("Can't find Figma")) throw new InvalidOperationException("headline: " + string.Join(" | ", texts.Take(6)));
+                if (!texts.Any(t => t.Contains(Path.Combine(dir, "Figma.exe")))) throw new InvalidOperationException("path not shown");
+                if (!texts.Any(t => t.Contains("uninstalled"))) throw new InvalidOperationException("reason not shown");
+                foreach (var b in new[] { "Find it again", "Search Microsoft Store", "Search the web", "Change launch settings", "Remove from group", "Try again" }) Named<Button>(w, b);
+                notes.Add("window: headline, path, reason, 6 actions");
+                Shot(w, Path.Combine(outDir, "launcher-missing.png"));
+                // change launch settings: inline editor
+                await RealClick(Named<Button>(w, "Change launch settings"), 400);
+                if (!Named<TextBox>(w, "Item path").IsEffectivelyVisible) throw new InvalidOperationException("settings didn't open");
+                Shot(w, Path.Combine(outDir, "launcher-missing-settings.png"));
+                // find it again (the picker's result)
+                var real = Path.Combine(dir, "Figma Beta.exe"); File.WriteAllText(real, "x");
+                ToolHooks.RelinkMissing!(real); await Delay(500);
+                if (ToolHooks.MissingWindow() != null || gone.Target != real || gone.Name != "Figma Beta") throw new InvalidOperationException($"relink: {gone.Target} {gone.Name}");
+                if (LaunchHealth.IsMissing(gone)) throw new InvalidOperationException("still missing after relink");
+                notes.Add("found again: item points at the new file and keeps its place");
+                // badge on the bar's group button and the panel
+                App.Bar!.Build(); await Delay(500);
+                var badges = App.Bar.GetVisualDescendants().OfType<Control>().Count(c => Avalonia.Automation.AutomationProperties.GetName(c) == "Missing item warning");
+                if (badges < 1) throw new InvalidOperationException("no warning badge on the bar");
+                notes.Add($"warning badge on the bar ({badges})");
+                // a missing file in a folder that's gone: different reason; remove from group
+                ToolHooks.LaunchItem!(gone2); await Delay(800);
+                w = ToolHooks.MissingWindow() ?? throw new InvalidOperationException("no window for the second item");
+                var why = Named<TextBlock>(w, "Likely reason").Text ?? "";
+                if (!why.Contains("(Old)")) throw new InvalidOperationException("reason: " + why);
+                var rm = Named<Button>(w, "Remove from group"); rm.BringIntoView(); w.Activate(); await Delay(300);
+                await RealClick(rm, 500);
+                if (g.Items.Contains(gone2) || ToolHooks.MissingWindow() != null) throw new InvalidOperationException("remove failed");
+                notes.Add("folder gone: says so; removed from the group");
+                // dark look
+                Application.Current!.RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark;
+                File.Delete(real);
+                ToolHooks.LaunchItem!(gone); await Delay(800);
+                if (ToolHooks.MissingWindow() is { } wd) { Shot(wd, Path.Combine(outDir, "launcher-missing-dark.png")); wd.Close(); }
+                return string.Join("; ", notes);
+            }
+            finally
+            {
+                ToolHooks.MissingWindow()?.Close();
+                store.RemoveGroup(g);
+                Application.Current!.RequestedThemeVariant = prevTheme;
+                try { Directory.Delete(dir, true); } catch { }
+            }
+        });
+        // ---- 2.7 restart: phase 1 leaves a known state behind; build.sh then starts Ledge again on the same data
+        // folder with LEDGE_SELFTEST_PHASE=2, which checks that state and puts things back.
+        var phase2 = Environment.GetEnvironmentVariable("LEDGE_SELFTEST_PHASE") == "2";
+        var restartFile = AppPaths.File("restart-check.json");
+        if (!phase2)
+            await Step("2.8 before restart: install the sample extension, turn Downloads off, make a profile with an extension tool in a space, centre the panel", async () =>
+            {
+                var sample = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../extensions/samples/out/sample.tally.ledgeext"));
+                var tally = Ledge.App.Extensions.ExtensionManager.Install(sample);
+                if (!tally.Running) throw new InvalidOperationException("sample didn't start: " + tally.Error);
+                var dl = Ledge.App.Extensions.ExtensionManager.All.First(e => e.Id == "ledge.downloads");
+                Ledge.App.Extensions.ExtensionManager.SetEnabled(dl, false);
+                var st = AppHost.Settings;
+                st.Floating = false; st.Edge = DockEdge.Bottom;
+                st.PanelPosition = SectionPosition.Center;
+                var sp = BarWindow.CreateProfile("After restart", new()
+                {
+                    new BarSpaceDef { Name = "Main", Items = { "alltools", "clipboard", "ext:sample.tally/tally" } },
+                    new BarSpaceDef { Name = "Safe", Items = { "ext:ledge.wallet/wallet" } },
+                    new BarSpaceDef { Name = "Date", Items = { "calendar" } },
+                });
+                await Delay(500);
+                File.WriteAllText(restartFile, JsonSerializer.Serialize(new { space = sp.Id }));
+                return "state saved for the restart check: sample installed, Downloads off, profile \"After restart\" with 3 spaces active, panel centred";
+            });
+        else
+            await Step("2.8 after restart: extensions, profile, spaces and panel position come back as they were left; then put back", async () =>
+            {
+                if (!File.Exists(restartFile)) throw new InvalidOperationException("phase 1 left no state");
+                var spaceId = JsonDocument.Parse(File.ReadAllText(restartFile)).RootElement.GetProperty("space").GetString();
+                var all = Ledge.App.Extensions.ExtensionManager.All;
+                var tally = all.FirstOrDefault(e => e.Id == "sample.tally") ?? throw new InvalidOperationException("sample extension gone after restart");
+                var dl = all.FirstOrDefault(e => e.Id == "ledge.downloads") ?? throw new InvalidOperationException("Downloads gone after restart");
+                var wallet = all.FirstOrDefault(e => e.Id == "ledge.wallet") ?? throw new InvalidOperationException("Wallet gone after restart");
+                if (!tally.Enabled || !tally.Running) throw new InvalidOperationException("sample not running after restart: " + tally.Error);
+                if (dl.Enabled || dl.Running) throw new InvalidOperationException("Downloads came back on");
+                if (!wallet.Running) throw new InvalidOperationException("Wallet not running: " + wallet.Error);
+                var st = AppHost.Settings;
+                if (st.ActiveProfile != spaceId || st.CurrentProfile.Name != "After restart" || st.CurrentProfile.Spaces.Count != 3) throw new InvalidOperationException("profile not active after restart");
+                if (st.PanelPosition != SectionPosition.Center) throw new InvalidOperationException("panel position not kept");
+                await Delay(800);
+                var ids = bar.BarOrderIds;
+                foreach (var want in new[] { "clipboard", "ext:sample.tally/tally", "ext:ledge.wallet/wallet" })
+                    if (!ids.Contains(want)) throw new InvalidOperationException($"{want} not on the bar after restart: {string.Join(",", ids)}");
+                if (ids.Contains("ext:ledge.downloads/downloads")) throw new InvalidOperationException("Downloads tool on the bar while off");
+                var slots = bar.Row?.Slots ?? throw new InvalidOperationException("no row");
+                if (BarRowMath.Bad(slots, bar.Bounds.Width, 1.5)) throw new InvalidOperationException("parts overlap after restart");
+                Shot((Visual)bar.Content!, Path.Combine(outDir, "after-restart-bar.png"));
+                var host = bar.ShowPanel("ext:sample.tally/tally") ?? throw new InvalidOperationException("sample panel didn't open after restart");
+                await Delay(500); bar.OpenFlyout?.Hide(); await Delay(300);
+                // put back
+                Ledge.App.Extensions.ExtensionManager.Uninstall(tally, removeData: true);
+                Ledge.App.Extensions.ExtensionManager.SetEnabled(dl, true);
+                st.Profiles.RemoveAll(x => x.Name == "After restart"); st.ActiveProfile = st.Profiles[0].Id;
+                st.PanelPosition = SectionPosition.Left;
+                AppHost.SaveSettings();
+                File.Delete(restartFile);
+                if (st.Profiles.SelectMany(x => x.AllItems).Any(t => t.StartsWith("ext:sample.tally/"))) throw new InvalidOperationException("uninstalled tool left in a space");
+                return "after a real restart: sample extension running with its tool in its space, Downloads still off, Wallet running, profile with its 3 spaces and the centred panel kept, sample panel opens; then uninstalled and settings put back";
+            });
+
         await Step("settings window", async () =>
         {
             SettingsWindow.ShowSingle();

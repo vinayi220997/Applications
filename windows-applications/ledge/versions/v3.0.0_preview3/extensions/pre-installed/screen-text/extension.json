@@ -1,0 +1,21 @@
+{
+  "id": "ledge.screentext",
+  "name": "Screen text",
+  "version": "1.0.0",
+  "publisher": "Ledge",
+  "description": "Read text from any part of the screen; straightens tilted text",
+  "assembly": "Ledge.Tool.ScreenText.dll",
+  "sdk": "1.0",
+  "kind": "tool",
+  "sills": [
+    "Ledge.App.Ui.ScreenTextSill"
+  ],
+  "preinstalled": true,
+  "tools": [
+    {
+      "id": "ocr",
+      "title": "Screen text",
+      "icon": "TextRecognition"
+    }
+  ]
+}

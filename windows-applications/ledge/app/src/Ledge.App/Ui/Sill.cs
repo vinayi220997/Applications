@@ -59,10 +59,15 @@ public abstract class Sill
     /// <summary>Files dropped on the bar: return true if this sill took them.</summary>
     public virtual bool AcceptDrop(IReadOnlyList<string> files) => false;
 
-    public static IReadOnlyList<Sill> CreateAll() => new Sill[]
+    /// <summary>More buttons the tool puts on the bar right after its own (the Launcher's App Groups).</summary>
+    public virtual IEnumerable<Control> ExtraBarButtons(BarWindow bar) => Array.Empty<Control>();
+
+    /// <summary>Every tool on this Ledge: since 2.9 they all come from extensions (Ledge's own tools are pre-installed ones),
+    /// in Ledge's usual order first.</summary>
+    public static IReadOnlyList<Sill> CreateAll()
     {
-        new SelectionSill(), new ClipboardSill(), new CopyDeckSill(), new LauncherSill(), new MediaSill(), new MeetingSill(), new PerfSill(), new ReminderSill(), new PomodoroSill(),
-        new UnitsSill(), new UrlSill(), new ImageSill(), new FilesSill(), new FinderSill(), new DevToolsSill(), new TextSill(), new ColorSill(), new BrowserSill(),
-        new CommandsSill(), new MeetingsSill(), new CalendarSill(), new KeepAwakeSill(), new RulerSill(), new ScreenshotSill(), new ScreenTextSill(), new RecordingSill(),
-    };
+        var all = Extensions.ExtensionManager.Sills().ToList();
+        var order = Ledge.Core.LedgeSettings.BuiltInSills.ToList();
+        return all.OrderBy(x => order.IndexOf(x.Id) is var i && i >= 0 ? i : int.MaxValue).ToList();
+    }
 }

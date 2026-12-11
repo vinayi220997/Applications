@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>Ledge.Ext.Wallet</AssemblyName>
+    <RootNamespace>Ledge.Ext.Wallet</RootNamespace>
+    <ExtensionId>ledge.wallet</ExtensionId>
+  </PropertyGroup>
+</Project>

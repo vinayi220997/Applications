@@ -29,7 +29,19 @@ The hash should match the line for that file.
 4. Optional: tick *Desktop shortcut* and *Start Ledge when I sign in*.
 5. Ledge starts and the bar appears on the bottom edge of the screen.
 
-Installing a newer version over an older one keeps your settings and data.
+Installing a newer version over an older one keeps your settings and data, including installed extensions, the Password Wallet and notes.
+
+## 3b. Extensions (2.9.0 and newer)
+
+The **normal** installer (`Ledge-Setup-X.Y.Z.exe`) includes the 8 built-in extensions. To add another one:
+1. Open that version's folder in [`releases/`](releases), then `extensions-X.Y.Z/`, and download the `.ledgeext` file you want.
+2. In Ledge: **Settings › Extensions › Install from file**, pick the file, confirm.
+
+Or use the **full** installer (`Ledge-Setup-X.Y.Z-full.exe`), which includes all of them. The **portable zip** also includes all of them: extract it anywhere and run `Ledge\Ledge.exe`, keeping the `extensions` folder beside it.
+
+The Downloads tool and password suggestions also need the Chrome or Edge companion from `browser-extensions-X.Y.Z/` (install steps inside).
+
+No `.ledgeext` file, only a zip, a folder or source code? See [`extensions/INSTALLING_EXTENSIONS.md`](extensions/INSTALLING_EXTENSIONS.md). Separate extensions such as Tasks are in [`extensions/separate`](extensions/separate).
 
 ## 4. First steps
 

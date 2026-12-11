@@ -1,0 +1,21 @@
+{
+  "id": "ledge.currency",
+  "name": "Currency converter",
+  "version": "1.0.0",
+  "publisher": "Ledge",
+  "description": "Live and offline currency rates, favourites and history",
+  "assembly": "Ledge.Tool.Currency.dll",
+  "sdk": "1.0",
+  "kind": "tool",
+  "sills": [
+    "Ledge.App.Ui.CurrencySill"
+  ],
+  "preinstalled": false,
+  "tools": [
+    {
+      "id": "currency",
+      "title": "Currency converter",
+      "icon": "CurrencyUsd"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A small third-party style extension: the example in docs/EXTENSIONS.md. Not built into Ledge. -->
+  <PropertyGroup>
+    <AssemblyName>Sample.Tally</AssemblyName>
+    <RootNamespace>Sample.Tally</RootNamespace>
+    <ExtensionId>sample.tally</ExtensionId>
+    <ExtensionPackageRoot>$(MSBuildThisFileDirectory)../out/</ExtensionPackageRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- tool icon pictures for the 3D and Flat styles (see CREATING_EXTENSIONS.md › Tool icons) -->
+    <ExtensionContent Include="icons/*.png" PackagePath="icons/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

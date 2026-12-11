@@ -1,0 +1,21 @@
+{
+  "id": "ledge.selectedtext",
+  "name": "Selected text",
+  "version": "1.0.0",
+  "publisher": "Ledge",
+  "description": "Actions for text you select in any app",
+  "assembly": "Ledge.Tool.SelectedText.dll",
+  "sdk": "1.0",
+  "kind": "tool",
+  "sills": [
+    "Ledge.App.Ui.SelectionSill"
+  ],
+  "preinstalled": false,
+  "tools": [
+    {
+      "id": "selection",
+      "title": "Selected text",
+      "icon": "FormatTextVariantOutline"
+    }
+  ]
+}

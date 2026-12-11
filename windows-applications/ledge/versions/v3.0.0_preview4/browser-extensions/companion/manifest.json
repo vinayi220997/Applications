@@ -1,0 +1,55 @@
+{
+  "manifest_version": 3,
+  "name": "Ledge Companion",
+  "version": "1.2.0",
+  "description": "Connects Chrome or Edge to Ledge: your downloads in Ledge's Downloads tool, Password Wallet logins and strong passwords on sign-in and sign-up pages, and a Ledge menu on links, text and pages. Talks only to Ledge on this PC.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsa8dboM1mDZa2hgUNXU6dPkTEUX9BkMYMpAvHJIrIdZxy+YZ3Sv5NvwTrB3K4U0D6JNpg2435nPob3R05gW9bYyxiJclpP5nhMaOwToP7cvW0RaaHaTCjg52A7CgpKsym9cgLHHitry2iFxZ9/hUAzMeVhjQAuFv+vVcA+gIc8mw9i2ddLsD8F5+XyCPxqGHzPrIcBUfdKU2uelEUCyh6EC2Ty8B6bTVwAEHQldcClB32MAk8ngvclvAmd6LoGwTpxQ0yUh9taorAeYajNMF8ti0cqy0QVPP9y4OJgtqG1lk5BqNDRyNYwSby5RVHJcnbXN7rZJi1Xx2SFkqZtu69QIDAQAB",
+  "permissions": [
+    "downloads",
+    "nativeMessaging",
+    "alarms",
+    "storage",
+    "contextMenus",
+    "tabs"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Ledge Companion"
+  },
+  "icons": {
+    "16": "icons/16.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "minimum_chrome_version": "110",
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "autofill.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ],
+  "commands": {
+    "ledge-clean-link": {
+      "suggested_key": {
+        "default": "Alt+Shift+L"
+      },
+      "description": "Copy this page's link without tracking"
+    },
+    "ledge-remind": {
+      "suggested_key": {
+        "default": "Alt+Shift+R"
+      },
+      "description": "Remind me about this page in 30 minutes"
+    }
+  }
+}

@@ -20,6 +20,9 @@ public sealed record PerfSample(double? Cpu, double RamPercent, ulong RamUsed, u
 
 public sealed record InstalledBrowser(string Name, string Path);
 
+/// <summary>A visible top-level window of another app: handle, title, process name and frame on screen (physical px).</summary>
+public sealed record WindowInfo(IntPtr Handle, string Title, string Process, PixelRect Bounds);
+
 /// <summary>Everything Ledge needs from the operating system. WindowsPlatform is the real one; FallbackPlatform keeps the UI runnable elsewhere.</summary>
 /// <summary>A permission Ledge relies on: its state and where to change it (an ms-settings: link), if anywhere.</summary>
 public sealed record PermissionInfo(string Name, string Status, string Detail, string? SettingsUri);
@@ -116,6 +119,24 @@ public interface IPlatform
     /// <summary>Moves a file or folder to the Recycle Bin (deletes it where there is none).</summary>
     void Recycle(string path);
     IReadOnlyList<PermissionInfo> Permissions();
+    /// <summary>Visible windows of other apps, front-most first (Ledge's own windows left out).</summary>
+    IReadOnlyList<WindowInfo> VisibleWindows();
+    /// <summary>Where the window is now (physical px), or null when it's closed or minimized.</summary>
+    PixelRect? WindowBounds(IntPtr handle);
+    /// <summary>The window's own pixels, even where other windows cover it (Windows: PrintWindow). Null when minimized or closed.</summary>
+    SkiaSharp.SKBitmap? CaptureWindow(IntPtr handle);
+    /// <summary>Plays a sound file (WAV, MP3, WMA, M4A…) at a volume 0–100, looping if asked. Dispose stops it. Null if it can't play.</summary>
+    IDisposable? PlaySound(string file, int volume, bool loop);
+    /// <summary>Vibrates what can vibrate (on Windows PCs: connected game controllers). Returns what happened, in words.</summary>
+    string Vibrate(int milliseconds);
+
+    /// <summary>Seconds since the last keyboard or mouse input anywhere (0 when unknown).</summary>
+    double IdleSeconds();
+    /// <summary>Windows locked, user signing out, or the PC going to sleep.</summary>
+    event Action? SessionLocked;
+    /// <summary>Copies a secret: not recorded in Ledge's history, kept out of Windows clipboard history and cloud clipboard,
+    /// and cleared after <paramref name="clearAfterSeconds"/> if it is still what's on the clipboard.</summary>
+    Task SetSecretTextAsync(string text, int clearAfterSeconds);
     /// <summary>A new screen recorder (Windows: GDI + WASAPI + Windows' H.264 encoder).</summary>
     IScreenRecorder CreateRecorder();
 }

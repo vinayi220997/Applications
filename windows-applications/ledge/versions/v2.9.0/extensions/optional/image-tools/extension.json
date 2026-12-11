@@ -1,0 +1,21 @@
+{
+  "id": "ledge.imagetools",
+  "name": "Image tools",
+  "version": "1.0.0",
+  "publisher": "Ledge",
+  "description": "Resize, convert and crop pictures; edit with layers, text, shapes and Magic Eraser",
+  "assembly": "Ledge.Tool.ImageTools.dll",
+  "sdk": "1.0",
+  "kind": "tool",
+  "sills": [
+    "Ledge.App.Ui.Images.ImageSill"
+  ],
+  "preinstalled": false,
+  "tools": [
+    {
+      "id": "image",
+      "title": "Image tools",
+      "icon": "ImageEditOutline"
+    }
+  ]
+}

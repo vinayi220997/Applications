@@ -1,0 +1,21 @@
+{
+  "id": "ledge.links",
+  "name": "Link tools",
+  "version": "1.0.0",
+  "publisher": "Ledge",
+  "description": "Open links in any browser, shorten them, make QR codes",
+  "assembly": "Ledge.Tool.LinkTools.dll",
+  "sdk": "1.0",
+  "kind": "tool",
+  "sills": [
+    "Ledge.App.Ui.UrlSill"
+  ],
+  "preinstalled": false,
+  "tools": [
+    {
+      "id": "url",
+      "title": "Link tools",
+      "icon": "LinkVariant"
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "id": "ledge.launcher",
+  "name": "Launcher",
+  "version": "1.0.0",
+  "publisher": "Ledge",
+  "description": "App Groups open apps, files, links and tools with one click; Tab Groups put up to 5 tools in one tab",
+  "assembly": "Ledge.Tool.Launcher.dll",
+  "sdk": "1.0",
+  "kind": "tool",
+  "sills": [
+    "Ledge.App.Ui.LauncherSill"
+  ],
+  "preinstalled": true,
+  "tools": [
+    {
+      "id": "launcher",
+      "title": "Launcher",
+      "icon": "ApplicationOutline"
+    }
+  ]
+}

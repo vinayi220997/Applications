@@ -13,7 +13,9 @@ using SkiaSharp;
 
 namespace Ledge.App.Ui;
 
-public enum CaptureKind { Area, FullScreen }
+/// <summary>How a capture is chosen: a rectangle, the whole desktop, one window, one screen, a free-hand shape, several areas
+/// (or, for screen text, a polygon by points).</summary>
+public enum CaptureKind { Area, FullScreen, Window, Monitor, FreeDraw, Multiple, Polygon }
 
 /// <summary>Takes screenshots (whole desktop or a dragged area) and reads text from pictures.</summary>
 public static class CaptureService
@@ -37,9 +39,17 @@ public static class CaptureService
     /// <summary>Set by the self-test: the area to pick instead of waiting for a drag (null = wait for the user).</summary>
     public static Func<AreaOverlay, Task>? TestPicker;
 
-    /// <summary>Closes Ledge's popups, waits the delay, captures; for an area, shows the frozen screen to drag a box on.
-    /// Null if cancelled or capture failed (a message says which).</summary>
-    public static async Task<SKBitmap?> CaptureAsync(CaptureKind kind, int? delaySeconds = null)
+    /// <summary>The selection tool each kind opens with.</summary>
+    public static SelectionOptions OptionsFor(CaptureKind kind, string ok) => new()
+    {
+        Tool = kind switch { CaptureKind.Window => SelectTool.Window, CaptureKind.Monitor => SelectTool.Screen, CaptureKind.FreeDraw => SelectTool.Lasso, CaptureKind.Polygon => SelectTool.Polygon, _ => SelectTool.Rectangle },
+        Mode = kind == CaptureKind.Multiple ? SelectMode.Add : SelectMode.New,
+        OkText = ok,
+    };
+
+    /// <summary>Closes Ledge's popups, waits the delay and freezes the desktop; except for full screen, shows the selection tools.
+    /// Returns the frozen desktop (owned by the caller) with what was selected, or null if cancelled or capture failed.</summary>
+    public static async Task<(SKBitmap Full, PixelRect Desktop, SelectionResult Selection)?> SelectAsync(CaptureKind kind, int? delaySeconds, string ok)
     {
         App.Bar?.OpenFlyout?.Hide();
         var delay = delaySeconds ?? SO.DelaySeconds;
@@ -48,24 +58,63 @@ public static class CaptureService
         var vs = VirtualScreen();
         var full = AppHost.Platform.CaptureScreen(vs);
         if (full == null) { Toast.Show("Ledge couldn't capture the screen.", error: true); return null; }
-        if (kind == CaptureKind.FullScreen) return full;
-        using (full)
+        if (kind == CaptureKind.FullScreen)
+            return (full, vs, new SelectionResult(AreaSelection.Of(SelShape.Rect(vs.X, vs.Y, vs.Right, vs.Bottom)), new PxBox(vs.X, vs.Y, vs.Width, vs.Height), null, null));
+        var sel = await AreaOverlay.PickSelectionAsync(full, vs, OptionsFor(kind, ok));
+        if (sel == null) { full.Dispose(); return null; }
+        return (full, vs, sel);
+    }
+
+    /// <summary>The pixels of a selection: a picked window comes straight from the window (so nothing in front of it shows),
+    /// a plain rectangle is cropped, other shapes keep only the selected pixels (the rest is <paramref name="outside"/>).</summary>
+    public static SKBitmap PixelsOf(SKBitmap full, PixelRect vs, SelectionResult sel, SKColor outside, PxBox? only = null)
+    {
+        if (only == null && sel.Window is { } w && AppHost.Platform.CaptureWindow(w.Handle) is { } own) return own;
+        var box = only ?? sel.Extent;
+        if (sel.IsPlainRectangle) return Screenshots.Crop(full, box.X - vs.X, box.Y - vs.Y, box.W, box.H);
+        return SelectionImaging.Cut(full, vs.X, vs.Y, sel.Selection, box, outside);
+    }
+
+    /// <summary>Closes Ledge's popups, waits the delay, captures; for an area, shows the frozen screen to select on.
+    /// Null if cancelled or capture failed (a message says which).</summary>
+    public static async Task<SKBitmap?> CaptureAsync(CaptureKind kind, int? delaySeconds = null)
+    {
+        var r = await SelectAsync(kind, delaySeconds, "Capture");
+        if (r is not { } x) return null;
+        if (kind == CaptureKind.FullScreen) return x.Full;
+        using (x.Full) return PixelsOf(x.Full, x.Desktop, x.Selection, SKColors.Transparent);
+    }
+
+    /// <summary>Each separate area as its own picture (Screenshot › "Save several areas as separate pictures").</summary>
+    public static async Task<List<SKBitmap>> CaptureManyAsync(CaptureKind kind, int? delaySeconds = null)
+    {
+        var r = await SelectAsync(kind, delaySeconds, "Capture");
+        if (r is not { } x) return new();
+        using (x.Full)
         {
-            var box = await AreaOverlay.PickAsync(full, vs);
-            if (box is not { } b) return null;
-            return Screenshots.Crop(full, b.X - vs.X, b.Y - vs.Y, b.Width, b.Height);
+            var regions = x.Selection.Selection.Regions(new PxBox(x.Desktop.X, x.Desktop.Y, x.Desktop.Width, x.Desktop.Height));
+            if (regions.Count <= 1 || x.Selection.Window != null) return new() { PixelsOf(x.Full, x.Desktop, x.Selection, SKColors.Transparent) };
+            return regions.Select(b => PixelsOf(x.Full, x.Desktop, x.Selection, SKColors.Transparent, b)).ToList();
         }
     }
 
     /// <summary>Saves (if set to), copies (if set to) and shows the preview (if set to). Returns the saved path, if any.</summary>
     public static async Task<string?> TakeScreenshotAsync(CaptureKind kind, int? delaySeconds = null)
     {
+        if (SO.SeparateAreas && kind != CaptureKind.FullScreen)
+        {
+            var many = await CaptureManyAsync(kind, delaySeconds);
+            string? first = null;
+            foreach (var b in many) using (b) { var saved = await HandleScreenshot(b, preview: many.Count == 1); first ??= saved; }
+            if (many.Count > 1) Toast.Show($"{many.Count} pictures taken" + (SO.AutoSave ? ", saved in " + Path.GetFileName(SO.FolderOrDefault) : ""));
+            return first;
+        }
         using var bmp = await CaptureAsync(kind, delaySeconds);
         if (bmp == null) return null;
         return await HandleScreenshot(bmp);
     }
 
-    public static async Task<string?> HandleScreenshot(SKBitmap bmp)
+    public static async Task<string?> HandleScreenshot(SKBitmap bmp, bool preview = true)
     {
         string? path = null;
         if (SO.AutoSave)
@@ -76,9 +125,9 @@ public static class CaptureService
         if (SO.CopyToClipboard)
             await AppHost.Platform.SetClipboardImageAsync(ImageTools.Encode(bmp, ImageFormat.Png, 100), addToHistory: true);
         AppHost.Activity.Touch("screenshot");
-        if (SO.ShowPreview) CapturePreviewWindow.Show(bmp.Copy(), path);
+        if (SO.ShowPreview && preview) CapturePreviewWindow.Show(bmp.Copy(), path);
         else Toast.Show(path != null ? $"Saved {Path.GetFileName(path)}" + (SO.CopyToClipboard ? " and copied" : "") : SO.CopyToClipboard ? "Screenshot copied" : "Screenshot taken");
-        ScreenshotSill.LastPanel?.RenderGallery();
+        ToolHooks.RaiseScreenshotsChanged();
         return path;
     }
 
@@ -125,10 +174,10 @@ public static class CaptureService
     public static string LanguageName(string tag) => Languages().FirstOrDefault(l => l.Tag == tag)?.Name ?? tag;
 
     /// <summary>Reads text and opens the result window; the picture and text go to the history (if kept). </summary>
-    public static async Task<OcrEntry?> ExtractAsync(SKBitmap bmp, string source, string? language = null)
+    public static async Task<OcrEntry?> ExtractAsync(SKBitmap bmp, string source, string? language = null, OcrOutcome? ready = null)
     {
-        Toast.Show("Reading text…", seconds: 2);
-        var r = await ReadTextAsync(bmp, language);
+        if (ready == null) Toast.Show("Reading text…", seconds: 2);
+        var r = ready ?? await ReadAnyOrientationAsync(bmp, language);
         if (r.Error != null) { Toast.Show(r.Error, error: true, seconds: 8); return null; }
         string? img = null;
         try
@@ -149,8 +198,88 @@ public static class CaptureService
 
     public static async Task<OcrEntry?> ExtractFromScreenAsync(CaptureKind kind)
     {
-        using var bmp = await CaptureAsync(kind, 0);
-        return bmp == null ? null : await ExtractAsync(bmp, kind == CaptureKind.Area ? "Area" : "Full screen");
+        var r = await SelectAsync(kind, 0, "Extract text");
+        if (r is not { } x) return null;
+        using (x.Full) return await ExtractSelectionAsync(x.Full, x.Desktop, x.Selection, kind switch
+        {
+            CaptureKind.FullScreen => "Full screen", CaptureKind.Window => "Window", CaptureKind.Monitor => "Screen", CaptureKind.FreeDraw => "Free draw",
+            CaptureKind.Polygon => "Polygon", CaptureKind.Multiple => "Several areas", _ => "Area",
+        });
+    }
+
+    /// <summary>One picture per separate area, ready for OCR: the unselected parts white, a 4-point polygon straightened with
+    /// perspective (text at any angle), anything else levelled when its text is tilted.</summary>
+    public static List<(SKBitmap Bitmap, string Note)> OcrPieces(SKBitmap full, PixelRect vs, SelectionResult sel)
+    {
+        var pieces = new List<(SKBitmap, string)>();
+        var limit = new PxBox(vs.X, vs.Y, vs.Width, vs.Height);
+        var regions = sel.Window != null ? new List<PxBox> { sel.Extent } : sel.Selection.Regions(limit);
+        foreach (var region in regions)
+        {
+            var quad = sel.Selection.QuadIn(region);
+            if (quad != null)
+            {
+                using var crop = Screenshots.Crop(full, region.X - vs.X, region.Y - vs.Y, region.W, region.H);
+                var local = quad.Points.Select(p => new SelPoint(p.X - region.X, p.Y - region.Y)).ToList();
+                pieces.Add((SelectionImaging.Straighten(crop, local), "straightened"));
+                continue;
+            }
+            var cut = sel.Window != null ? PixelsOf(full, vs, sel, SKColors.White) : PixelsOf(full, vs, sel, SKColors.White, region);
+            if (OO.Straighten)
+            {
+                var level = SelectionImaging.Deskew(cut, out var angle);
+                cut.Dispose();
+                pieces.Add((level, Math.Abs(angle) >= 0.5 ? $"levelled {angle:0.#}°" : ""));
+            }
+            else pieces.Add((cut, ""));
+        }
+        return pieces;
+    }
+
+    /// <summary>Reads text from a picture; if little is found and turning is allowed, also tries it turned a quarter, half and
+    /// three quarters (sideways or upside-down text) and keeps the most believable reading.</summary>
+    public static async Task<OcrOutcome> ReadAnyOrientationAsync(SKBitmap bmp, string? language = null)
+    {
+        var r = await ReadTextAsync(bmp, language);
+        if (!OO.TryRotations || r.Error != null) return r;
+        var weak = r.Text.Trim().Length < 4 || (r.Confidence is { } c && c < 60) || OcrText.Score(r.Text) < 1;
+        if (!weak) return r;
+        var tries = new List<OcrOutcome> { r };
+        foreach (var deg in new[] { 90, 180, 270 })
+        {
+            using var turned = SelectionImaging.Rotate(bmp, deg, SKColors.White);
+            var t = await ReadTextAsync(turned, language);
+            if (t.Error == null) tries.Add(t);
+        }
+        static double Q(OcrOutcome t) => (t.Confidence ?? 50) * 0.5 + OcrText.Score(t.Text);
+        var best = tries.Skip(1).OrderByDescending(Q).FirstOrDefault();
+        return best != null && Q(best) > Q(r) * 1.3 + 2 ? best : r;   // the upright reading wins unless a turned one is clearly better
+    }
+
+    /// <summary>Reads every area of a selection (in reading order) and opens the result window.</summary>
+    public static async Task<OcrEntry?> ExtractSelectionAsync(SKBitmap full, PixelRect vs, SelectionResult sel, string source, string? language = null)
+    {
+        Toast.Show("Reading text…", seconds: 2);
+        var pieces = OcrPieces(full, vs, sel);
+        try
+        {
+            if (pieces.Count == 1 && pieces[0].Note == "")
+                return await ExtractAsync(pieces[0].Bitmap, source, language);
+            var texts = new List<string>(); OcrOutcome? last = null;
+            foreach (var (bmp, _) in pieces)
+            {
+                var r = await ReadAnyOrientationAsync(bmp, language);
+                if (r.Error != null) { Toast.Show(r.Error, error: true, seconds: 8); return null; }
+                if (r.Text.Trim().Length > 0) texts.Add(r.Text.Trim());
+                last = r;
+            }
+            var joined = string.Join(Environment.NewLine + Environment.NewLine, texts);
+            using var picture = pieces.Count == 1 ? pieces[0].Bitmap.Copy() : PixelsOf(full, vs, sel, SKColors.White);
+            var outcome = new OcrOutcome { Text = joined, Language = last?.Language ?? "", Engine = last?.Engine ?? "", Lines = joined.Split('\n').Length, Confidence = last?.Confidence };
+            var note = string.Join(", ", pieces.Select(p => p.Note).Where(n => n.Length > 0).Distinct());
+            return await ExtractAsync(picture, source + (pieces.Count > 1 ? $" ({pieces.Count} areas)" : "") + (note.Length > 0 ? ", " + note : ""), language, outcome);
+        }
+        finally { foreach (var (b, _) in pieces) b.Dispose(); }
     }
 
     public static async Task<OcrEntry?> ExtractFromFileAsync(string path)
@@ -184,124 +313,6 @@ public static class CaptureService
         if (AppHost.Platform.Share(owner, files, text, title)) return;
         if (files.Count > 0) { AppHost.Platform.ShowInFolder(files[0]); Toast.Show("Sharing isn't available here, so the file is shown in its folder."); }
         else if (text != null) { await AppHost.Platform.SetClipboardTextAsync(text, addToHistory: true); Toast.Show("Sharing isn't available here, so the text was copied."); }
-    }
-}
-
-/// <summary>The frozen desktop, dimmed, to drag a box on. Esc or right-click cancels.</summary>
-public sealed class AreaOverlay : Window
-{
-    readonly PixelRect _vs;
-    readonly Bitmap _image;
-    Point? _a, _b;
-    TaskCompletionSource<PixelRect?> _done = new();
-    public static AreaOverlay? Current { get; private set; }
-    public PixelRect? Result { get; private set; }
-
-    public static async Task<PixelRect?> PickAsync(SKBitmap full, PixelRect vs)
-    {
-        var w = new AreaOverlay(full, vs);
-        Current = w;
-        w.Show();
-        w.Activate();
-        if (CaptureService.TestPicker is { } t) _ = Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => t(w));
-        var r = await w._done.Task;
-        Current = null;
-        return r;
-    }
-
-    AreaOverlay(SKBitmap full, PixelRect vs)
-    {
-        _vs = vs;
-        _image = CaptureService.ToAvalonia(full);
-        SystemDecorations = SystemDecorations.None;
-        Topmost = true; ShowInTaskbar = false; CanResize = false;
-        Background = Brushes.Black;
-        Title = "Select an area";
-        Cursor = new Cursor(StandardCursorType.Cross);
-        Position = vs.Position;
-        Width = vs.Width; Height = vs.Height;   // corrected for scaling once opened
-        Opened += (_, _) => { Width = vs.Width / RenderScaling; Height = vs.Height / RenderScaling; Position = vs.Position; };
-        Content = new Surface(this);
-        Closed += (_, _) => _done.TrySetResult(Result);
-    }
-
-    double Sc => RenderScaling > 0 ? RenderScaling : 1;
-
-    /// <summary>The box so far, in physical screen px.</summary>
-    public PixelRect? Box()
-    {
-        if (_a is not { } a || _b is not { } b) return null;
-        var box = Screenshots.Box(a.X * Sc + _vs.X, a.Y * Sc + _vs.Y, b.X * Sc + _vs.X, b.Y * Sc + _vs.Y, (_vs.X, _vs.Y, _vs.Width, _vs.Height));
-        return box is { } x ? new PixelRect(x.X, x.Y, x.W, x.H) : null;
-    }
-
-    public void Finish(PixelRect? r) { Result = r; _done.TrySetResult(r); Close(); }
-
-    protected override void OnPointerPressed(PointerPressedEventArgs e)
-    {
-        base.OnPointerPressed(e);
-        if (e.GetCurrentPoint(this).Properties.IsRightButtonPressed) { Finish(null); return; }
-        _a = _b = e.GetPosition(this);
-        e.Pointer.Capture(this);
-        InvalidateContent();
-    }
-
-    protected override void OnPointerMoved(PointerEventArgs e)
-    {
-        base.OnPointerMoved(e);
-        if (_a == null || e.Pointer.Captured != this) return;
-        _b = e.GetPosition(this);
-        InvalidateContent();
-    }
-
-    protected override void OnPointerReleased(PointerReleasedEventArgs e)
-    {
-        base.OnPointerReleased(e);
-        if (_a == null) return;
-        _b = e.GetPosition(this);
-        e.Pointer.Capture(null);
-        var box = Box();
-        if (box != null) Finish(box);
-        else { _a = _b = null; InvalidateContent(); }   // a click: keep waiting for a drag
-    }
-
-    protected override void OnKeyDown(KeyEventArgs e)
-    {
-        base.OnKeyDown(e);
-        if (e.Key == Key.Escape) Finish(null);
-        else if (e.Key == Key.Enter) Finish(_vs);   // Enter takes the whole desktop
-    }
-
-    void InvalidateContent() => (Content as Control)?.InvalidateVisual();
-
-    sealed class Surface : Control
-    {
-        readonly AreaOverlay _w;
-        public Surface(AreaOverlay w) { _w = w; }
-        public override void Render(DrawingContext ctx)
-        {
-            var all = new Rect(Bounds.Size);
-            ctx.DrawImage(_w._image, all);
-            var dim = new SolidColorBrush(Color.FromArgb(0x78, 0, 0, 0));
-            Rect? sel = _w._a is { } a && _w._b is { } b ? new Rect(a, b).Normalize() : null;
-            if (sel is not { } s) { ctx.DrawRectangle(dim, null, all); }
-            else
-            {
-                ctx.DrawRectangle(dim, null, new Rect(0, 0, all.Width, s.Top));
-                ctx.DrawRectangle(dim, null, new Rect(0, s.Bottom, all.Width, Math.Max(0, all.Height - s.Bottom)));
-                ctx.DrawRectangle(dim, null, new Rect(0, s.Top, s.Left, s.Height));
-                ctx.DrawRectangle(dim, null, new Rect(s.Right, s.Top, Math.Max(0, all.Width - s.Right), s.Height));
-                ctx.DrawRectangle(null, new Pen(Brushes.White, 1.5), s);
-                var label = new FormattedText($"{(int)Math.Round(s.Width * _w.Sc)} × {(int)Math.Round(s.Height * _w.Sc)}", System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Typeface.Default, 12, Brushes.White);
-                var ly = s.Top > 24 ? s.Top - 22 : s.Bottom + 4;
-                ctx.DrawRectangle(new SolidColorBrush(Color.FromArgb(0xD0, 0x20, 0x20, 0x20)), null, new Rect(s.Left, ly, label.Width + 10, label.Height + 4), 3, 3);
-                ctx.DrawText(label, new Point(s.Left + 5, ly + 2));
-            }
-            var hint = new FormattedText("Drag to select an area • Enter: whole screen • Esc: cancel", System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Typeface.Default, 14, Brushes.White);
-            var hr = new Rect((all.Width - hint.Width) / 2 - 12, 16, hint.Width + 24, hint.Height + 12);
-            ctx.DrawRectangle(new SolidColorBrush(Color.FromArgb(0xC8, 0x20, 0x20, 0x20)), null, hr, 8, 8);
-            ctx.DrawText(hint, new Point(hr.X + 12, hr.Y + 6));
-        }
     }
 }
 
@@ -376,7 +387,7 @@ public sealed class CapturePreviewWindow : Window
     public void Save()
     {
         if (FilePath != null) return;
-        try { FilePath = Screenshots.Save(_bmp, SO.FolderOrDefault, SO, DateTime.Now); Toast.Show("Saved " + Path.GetFileName(FilePath)); ScreenshotSill.LastPanel?.RenderGallery(); }
+        try { FilePath = Screenshots.Save(_bmp, SO.FolderOrDefault, SO, DateTime.Now); Toast.Show("Saved " + Path.GetFileName(FilePath)); ToolHooks.RaiseScreenshotsChanged(); }
         catch (Exception ex) { Toast.Show("Couldn't save: " + ex.Message, error: true); }
         Refresh();
     }
@@ -419,7 +430,7 @@ public sealed class CapturePreviewWindow : Window
         {
             try { AppHost.Platform.Recycle(FilePath); Toast.Show("Moved to the Recycle Bin"); }
             catch (Exception ex) { Toast.Show("Couldn't delete: " + ex.Message, error: true); return; }
-            ScreenshotSill.LastPanel?.RenderGallery();
+            ToolHooks.RaiseScreenshotsChanged();
         }
         Close();
     }

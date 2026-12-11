@@ -51,14 +51,14 @@ public sealed partial class SettingsWindow
             var kept = S.PinnedSills.Contains(s.Id);
             var uses = S.ToolUses.TryGetValue(s.Id, out var n) ? n : 0;
             var last = S.ToolLastUsed.TryGetValue(s.Id, out var t) ? $" · last {Ago(t)}" : "";
-            var status = new TextBlock { Text = !on ? "Off" : kept ? "On · kept on the bar" : "On", FontSize = 11, Opacity = 0.75 };
+            var status = new TextBlock { Text = !on ? "Off" : kept ? "On · kept on the bar" : "On", FontSize = Ty.X(11), Opacity = 0.75 };
             var keys = shortcuts.TryGetValue(s.Id, out var k) ? k : new List<string>();
             var body = U.Col(4,
-                U.Row(10, U.Icon(s.Icon, 22), U.Col(0, new TextBlock { Text = s.Title, FontSize = 14, FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 200 }, status)),
-                new TextBlock { Text = string.IsNullOrEmpty(s.Description) ? " " : s.Description, FontSize = 12, Opacity = 0.75, TextWrapping = TextWrapping.Wrap, MaxHeight = 34, TextTrimming = TextTrimming.CharacterEllipsis },
-                new TextBlock { Text = uses == 0 ? "Not used yet" : $"Used {uses} time{(uses == 1 ? "" : "s")}{last}", FontSize = 11, Opacity = 0.7 });
-            foreach (var line in keys.Take(2)) body.Children.Add(new TextBlock { Text = line, FontSize = 11, Opacity = 0.8, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 230 });
-            if (keys.Count > 2) body.Children.Add(new TextBlock { Text = $"+{keys.Count - 2} more shortcuts below", FontSize = 11, Opacity = 0.6 });
+                U.Row(10, U.Icon(s.Icon, 22), U.Col(0, new TextBlock { Text = s.Title, FontSize = Ty.X(14), FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 200 }, status)),
+                new TextBlock { Text = string.IsNullOrEmpty(s.Description) ? " " : s.Description, FontSize = Ty.X(12), Opacity = 0.75, TextWrapping = TextWrapping.Wrap, MaxHeight = 34, TextTrimming = TextTrimming.CharacterEllipsis },
+                new TextBlock { Text = uses == 0 ? "Not used yet" : $"Used {uses} time{(uses == 1 ? "" : "s")}{last}", FontSize = Ty.X(11), Opacity = 0.7 });
+            foreach (var line in keys.Take(2)) body.Children.Add(new TextBlock { Text = line, FontSize = Ty.X(11), Opacity = 0.8, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 230 });
+            if (keys.Count > 2) body.Children.Add(new TextBlock { Text = $"+{keys.Count - 2} more shortcuts below", FontSize = Ty.X(11), Opacity = 0.6 });
             var actions = U.Row(2,
                 U.Btn("Open", () => { Close(); App.Bar?.ShowPanel(s.Id); }, MaterialIconKind.OpenInNew).Also(b => b.IsEnabled = on),
                 U.IconButton(MaterialIconKind.ArrowExpand, "Open in Maximum view (a tab in the side panel)", () => SidePanelWindow.Open(s.Id), 16),
@@ -100,7 +100,7 @@ public sealed partial class SettingsWindow
         Control Stat(MaterialIconKind icon, string value, string label) => new Border
         {
             Classes = { "settingscard" }, CornerRadius = new CornerRadius(8), Padding = new Thickness(14, 10), Margin = new Thickness(0, 0, 8, 8), MinWidth = 150,
-            Child = U.Row(10, U.Icon(icon, 22), U.Col(0, new TextBlock { Text = value, FontSize = 18, FontWeight = FontWeight.SemiBold }, new TextBlock { Text = label, FontSize = 12, Opacity = 0.7 })),
+            Child = U.Row(10, U.Icon(icon, 22), U.Col(0, new TextBlock { Text = value, FontSize = Ty.X(18), FontWeight = FontWeight.SemiBold }, new TextBlock { Text = label, FontSize = Ty.X(12), Opacity = 0.7 })),
         };
         var stats = U.Wrap(
             Stat(MaterialIconKind.ToggleSwitchOutline, $"{onCount} of {sills.Count}", "tools on"),
@@ -121,7 +121,7 @@ public sealed partial class SettingsWindow
         void KeyRow(string keysText, string what)
         {
             if (string.IsNullOrWhiteSpace(keysText)) return;
-            keys.Children.Add(U.Row(12, new Border { Background = CardBackground(0x22), CornerRadius = new CornerRadius(4), Padding = new Thickness(8, 2), MinWidth = 170, Child = new TextBlock { Text = keysText, FontSize = 12, FontFamily = new FontFamily("Consolas, Menlo, monospace") } }, U.Text(what, 13)));
+            keys.Children.Add(U.Row(12, new Border { Background = CardBackground(0x22), CornerRadius = new CornerRadius(4), Padding = new Thickness(8, 2), MinWidth = 170, Child = new TextBlock { Text = keysText, FontSize = Ty.X(12), FontFamily = new FontFamily("Consolas, Menlo, monospace") } }, U.Text(what, 13)));
         }
         KeyRow(S.ToggleHotkey, "Show or hide the bar");
         KeyRow(S.ClipboardHotkey, "Clipboard history");
@@ -136,7 +136,7 @@ public sealed partial class SettingsWindow
         KeyRow("Esc", "Close a pop-up, the Maximum view or a crop");
 
         return U.Col(6,
-            new TextBlock { Text = "Welcome to Ledge", FontSize = 20, FontWeight = FontWeight.SemiBold },
+            new TextBlock { Text = "Welcome to Ledge", FontSize = Ty.X(20), FontWeight = FontWeight.SemiBold },
             U.Caption("Every tool in one place: open it, open it in Maximum view, change its settings or turn it on and off."),
             stats,
             Header("Quick open"), quick,

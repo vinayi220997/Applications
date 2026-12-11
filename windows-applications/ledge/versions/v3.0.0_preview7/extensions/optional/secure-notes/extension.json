@@ -1,0 +1,21 @@
+{
+  "id": "ledge.notes",
+  "name": "Secure Notes",
+  "version": "1.0.1",
+  "publisher": "Ledge",
+  "description": "Private notes with pictures, locked with the Password Wallet's master password. Folders, pins, search, and hidden notes that need the password again.",
+  "assembly": "Ledge.Ext.Notes.dll",
+  "entry": "Ledge.Ext.Notes.NotesExtension",
+  "sdk": "1.0",
+  "tools": [
+    {
+      "id": "notes",
+      "title": "Secure notes",
+      "icon": "NotebookOutline"
+    }
+  ],
+  "permissions": [
+    "secrets",
+    "files"
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "id": "ledge.tasks",
+  "name": "Tasks",
+  "version": "1.0.0",
+  "publisher": "Ledge",
+  "description": "Projects, sections, tasks and subtasks with your own statuses and categories, start and end times, alarms, rich notes, links between tasks, a board view and calendar sync.",
+  "assembly": "Ledge.Ext.Tasks.dll",
+  "entry": "Ledge.Ext.Tasks.TasksExtension",
+  "sdk": "1.0",
+  "tools": [
+    { "id": "tasks", "title": "Tasks", "icon": "CheckboxMarkedCircleOutline" }
+  ],
+  "permissions": [ "files", "network", "clipboard" ]
+}

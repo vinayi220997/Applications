@@ -59,9 +59,9 @@ public sealed partial class SettingsWindow
         var rows = U.Col(4);
         void Line(MaterialIconKind icon, string title, string value)
         {
-            var t = new TextBlock { Text = value, FontSize = 13, TextWrapping = TextWrapping.Wrap };
+            var t = new TextBlock { Text = value, FontSize = Ty.X(13), TextWrapping = TextWrapping.Wrap };
             Avalonia.Automation.AutomationProperties.SetName(t, title);
-            rows.Children.Add(U.Row(10, U.Icon(icon, 16), new TextBlock { Text = title, Width = 110, Opacity = 0.75, FontSize = 13 }, t));
+            rows.Children.Add(U.Row(10, U.Icon(icon, 16), new TextBlock { Text = title, Width = 110, Opacity = 0.75, FontSize = Ty.X(13) }, t));
         }
         Line(MaterialIconKind.Chip, "Processor", $"{hw.Cpu} ({hw.Threads} threads)");
         Line(MaterialIconKind.Memory, "Memory", HardwareInfo.Gb(hw.RamBytes));
@@ -77,7 +77,7 @@ public sealed partial class SettingsWindow
         var note = hw.Npus.Count > 0
             ? "Your NPU was found. Ledge runs ONNX models on the GPU or CPU; the NPU is used by apps and runtimes that support it (for example Windows Studio Effects, or Ollama / LM Studio builds for your chip)."
             : "Models in Ollama and LM Studio use whatever those apps support on this PC.";
-        return U.Card(U.Col(8, rows, U.Row(10, new TextBlock { Text = "Run ONNX models on", VerticalAlignment = VerticalAlignment.Center, FontSize = 13 }, dev), U.Caption(note)));
+        return U.Card(U.Col(8, rows, U.Row(10, new TextBlock { Text = "Run ONNX models on", VerticalAlignment = VerticalAlignment.Center, FontSize = Ty.X(13) }, dev), U.Caption(note)));
     }
 
     // ------------------------------------------------------------------ task defaults
@@ -120,8 +120,8 @@ public sealed partial class SettingsWindow
             };
             var icon = U.Icon(task switch { AiTask.Writing => MaterialIconKind.CreationOutline, AiTask.SubjectDetection => MaterialIconKind.ImageFilterCenterFocus, _ => MaterialIconKind.Eraser }, 20);
             icon.Margin = new Thickness(0, 2, 16, 0); icon.VerticalAlignment = VerticalAlignment.Top;
-            var text = U.Col(4, new TextBlock { Text = AiTasks.Title(task), FontSize = 14, TextWrapping = TextWrapping.Wrap },
-                new TextBlock { Text = desc, FontSize = 12, Opacity = 0.72, TextWrapping = TextWrapping.Wrap }, right);
+            var text = U.Col(4, new TextBlock { Text = AiTasks.Title(task), FontSize = Ty.X(14), TextWrapping = TextWrapping.Wrap },
+                new TextBlock { Text = desc, FontSize = Ty.X(12), Opacity = 0.72, TextWrapping = TextWrapping.Wrap }, right);
             var dp = new DockPanel();
             DockPanel.SetDock(icon, Avalonia.Controls.Dock.Left);
             dp.Children.Add(icon); dp.Children.Add(text);
@@ -256,8 +256,8 @@ public sealed partial class SettingsWindow
         Avalonia.Automation.AutomationProperties.SetName(remove, "Remove " + c.Name);
         var body = U.Col(6,
             U.Row(10, U.Icon(c.Kind == ConnectionKind.OpenAiCompatible ? MaterialIconKind.CloudOutline : MaterialIconKind.Server, 20),
-                U.Col(1, new TextBlock { Text = c.Name, FontSize = 14 }, new TextBlock { Text = kind, FontSize = 12, Opacity = 0.72 },
-                    new TextBlock { Text = status, FontSize = 12, Opacity = c.LastError.Length > 0 ? 1 : 0.72, Foreground = c.LastError.Length > 0 ? Brushes.IndianRed : null, TextWrapping = TextWrapping.Wrap, MaxWidth = 520 })),
+                U.Col(1, new TextBlock { Text = c.Name, FontSize = Ty.X(14) }, new TextBlock { Text = kind, FontSize = Ty.X(12), Opacity = 0.72 },
+                    new TextBlock { Text = status, FontSize = Ty.X(12), Opacity = c.LastError.Length > 0 ? 1 : 0.72, Foreground = c.LastError.Length > 0 ? Brushes.IndianRed : null, TextWrapping = TextWrapping.Wrap, MaxWidth = 520 })),
             U.Wrap(on, refresh, edit, remove));
         if (_editingConn == c.Id)
         {
@@ -300,7 +300,7 @@ public sealed partial class SettingsWindow
     Control LocalPanel()
     {
         var folder = string.IsNullOrEmpty(M.Config.ModelsFolder) ? DefaultModelsFolder() : M.Config.ModelsFolder;
-        var folderText = new TextBlock { Text = folder, FontSize = 12, Opacity = 0.8, TextWrapping = TextWrapping.Wrap, MaxWidth = 360 };
+        var folderText = new TextBlock { Text = folder, FontSize = Ty.X(12), Opacity = 0.8, TextWrapping = TextWrapping.Wrap, MaxWidth = 360 };
         Avalonia.Automation.AutomationProperties.SetName(folderText, "Models folder");
         var choose = U.BtnAsync("Choose…", async () => { if (await PickFolderAsync() is { } p) SetModelsFolder(p); }, MaterialIconKind.FolderOutline);
         var open = U.Btn("Open", () => { Directory.CreateDirectory(folder); AppHost.Platform.Open(folder); }, MaterialIconKind.FolderOpenOutline);
@@ -329,7 +329,7 @@ public sealed partial class SettingsWindow
             {
                 var rm = U.IconButton(MaterialIconKind.Close, "Stop scanning " + f, () => { M.Config.ScanFolders.Remove(f); AppHost.SaveModels(); Navigate("ai"); }, 14);
                 Avalonia.Automation.AutomationProperties.SetName(rm, "Forget folder " + f);
-                rows.Children.Add(U.Row(6, U.Icon(MaterialIconKind.FolderOutline, 14), new TextBlock { Text = f, FontSize = 12, VerticalAlignment = VerticalAlignment.Center }, rm));
+                rows.Children.Add(U.Row(6, U.Icon(MaterialIconKind.FolderOutline, 14), new TextBlock { Text = f, FontSize = Ty.X(12), VerticalAlignment = VerticalAlignment.Center }, rm));
             }
             var again = U.BtnAsync("Scan these folders again", async () => { foreach (var f in M.Config.ScanFolders.ToList()) await ScanFolder(f, remember: false); }, MaterialIconKind.Refresh);
             col.Children.Add(U.Card(U.Col(6, U.Caption("Scanned folders"), rows, again)));
@@ -431,7 +431,7 @@ public sealed partial class SettingsWindow
             : $"{list.Count} of {M.Config.Models.Count} models";
         foreach (var g in list.GroupBy(m => m.Category))
         {
-            _modelList.Children.Add(new TextBlock { Text = AiTasks.CategoryName(g.Key), FontSize = 13, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 8, 0, 2) });
+            _modelList.Children.Add(new TextBlock { Text = AiTasks.CategoryName(g.Key), FontSize = Ty.X(13), FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 8, 0, 2) });
             foreach (var m in g.Take(200)) _modelList.Children.Add(ModelRow(m));
         }
     }
@@ -444,15 +444,15 @@ public sealed partial class SettingsWindow
         if (m.Details.TryGetValue("Parameters", out var pa)) bits.Add(pa);
         if (m.Details.TryGetValue("Quantization", out var q)) bits.Add(q);
         if (m.SizeBytes > 0) bits.Add(HardwareInfo.Gb(m.SizeBytes));
-        var sub = new TextBlock { Text = string.Join("  ·  ", bits), FontSize = 12, Opacity = 0.72 };
-        var note = new TextBlock { Text = m.Note, FontSize = 12, Opacity = m.Compatible ? 0.72 : 0.9, TextWrapping = TextWrapping.Wrap, MaxWidth = 520 };
+        var sub = new TextBlock { Text = string.Join("  ·  ", bits), FontSize = Ty.X(12), Opacity = 0.72 };
+        var note = new TextBlock { Text = m.Note, FontSize = Ty.X(12), Opacity = m.Compatible ? 0.72 : 0.9, TextWrapping = TextWrapping.Wrap, MaxWidth = 520 };
         var badge = new Border
         {
             CornerRadius = new CornerRadius(4), Padding = new Thickness(6, 1), VerticalAlignment = VerticalAlignment.Center,
             Background = new SolidColorBrush(m.Compatible ? Color.FromArgb(0x40, 0x2E, 0x9E, 0x4F) : Color.FromArgb(0x40, 0xC0, 0x8A, 0x20)),
-            Child = new TextBlock { Text = m.Compatible ? "Ready" : "Needs Ollama / LM Studio", FontSize = 11 },
+            Child = new TextBlock { Text = m.Compatible ? "Ready" : "Needs Ollama / LM Studio", FontSize = Ty.X(11) },
         };
-        var title = U.Row(8, new TextBlock { Text = m.DisplayName, FontSize = 14, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 380 }, badge);
+        var title = U.Row(8, new TextBlock { Text = m.DisplayName, FontSize = Ty.X(14), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 380 }, badge);
         var on = Switch(m.Enabled, v => { m.Enabled = v; AppHost.SaveModels(); RenderTasks(); });
         Avalonia.Automation.AutomationProperties.SetName(on, "Enable " + m.Name);
         var expanded = _expandedModels.Contains(m.Id);
